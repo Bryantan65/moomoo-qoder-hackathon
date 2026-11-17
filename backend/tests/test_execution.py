@@ -369,17 +369,40 @@ def _fills_count() -> int:
         return conn.execute("SELECT COUNT(*) FROM execution_fills").fetchone()[0]
 
 
-def _recorded_ticket(engine: ExecutionEngine, **overrides) -> Intent:
+def _ticket_engine() -> ExecutionEngine:
+    """An engine whose broker is the ticket path, with verified agent state so the gate passes.
+
+    Submitting produces an approved, dispatched ticket (`unknown` outcome) because MCP is unreachable from the
+    backend process by design — that is exactly the state a broker report is allowed to resolve.
+    """
+    execution.record_agent_state(
+        account={
+            "ok": True,
+            "account_id": execution.settings.account_id,
+            "market": 100,
+            "account_type": 2,
+            "title": execution.COMPETITION_TITLE,
+            "permissions": "trade",
+        },
+        cash={"ok": True, "cash": 100_000.0, "total_asset": 100_000.0, "buying_power": 200_000.0},
+        positions={},
+        short_capacity={"SPY": 225.0},
+    )
+    return ExecutionEngine(execution.McpTicketBroker(), allow_delivery=True)
+
+
+def _dispatched_ticket(engine: ExecutionEngine, **overrides) -> Intent:
     intent = _intent(**overrides)
-    out = engine.submit(intent, now=NOW, allow_delivery=False)
-    assert out["status"] == "blocked_disabled"
+    out = engine.submit(intent, now=NOW)
+    assert out["status"] == "unknown", out
+    assert out["order"]["status"] == "unknown"
     return intent
 
 
 def test_repeated_and_cumulative_fill_reports_apply_only_the_delta() -> None:
     _seed_bar("SPY", NOW, 100.0)
-    _, engine = _engine()
-    ticket = _recorded_ticket(engine).idempotency
+    engine = _ticket_engine()
+    ticket = _dispatched_ticket(engine).idempotency
 
     execution.record_report(ticket, {"status": "partially_filled", "broker_order_id": "SIM-1", "filled_qty": 4, "avg_price": 100.0})
     assert execution._ledger_positions(engine.account_id)["SPY"]["qty"] == pytest.approx(4)
@@ -402,8 +425,8 @@ def test_repeated_and_cumulative_fill_reports_apply_only_the_delta() -> None:
 
 def test_report_cannot_fill_more_than_the_ticket() -> None:
     _seed_bar("SPY", NOW, 100.0)
-    _, engine = _engine()
-    ticket = _recorded_ticket(engine).idempotency
+    engine = _ticket_engine()
+    ticket = _dispatched_ticket(engine).idempotency
 
     with pytest.raises(ValueError):
         execution.record_report(ticket, {"status": "filled", "filled_qty": 11, "avg_price": 100.0})
@@ -415,6 +438,42 @@ def test_report_cannot_fill_more_than_the_ticket() -> None:
     assert execution._ledger_positions(engine.account_id) == {}
     assert _fills_count() == 0
     assert _order_row(ticket)["filled_qty"] == pytest.approx(0)
+
+
+def test_report_for_blocked_ticket_is_rejected() -> None:
+    _seed_bar("SPY", NOW, 100.0)
+    _, engine = _engine(MockBroker(cash=500.0))
+    out = engine.submit(_intent(qty=10), now=NOW)
+    assert out["status"] == "blocked"
+
+    with pytest.raises(ValueError, match="not reportable"):
+        execution.record_report(out["order"]["idempotency"], {"status": "filled", "filled_qty": 10, "avg_price": 100.0})
+    assert execution._ledger_positions(engine.account_id) == {}
+    assert _fills_count() == 0
+    assert _order_row(out["order"]["idempotency"])["status"] == "blocked"
+
+
+def test_report_for_delivery_disabled_ticket_is_rejected() -> None:
+    _seed_bar("SPY", NOW, 100.0)
+    _, engine = _engine(allow_delivery=False)
+    out = engine.submit(_intent(), now=NOW)
+    assert out["status"] == "blocked_disabled"
+
+    with pytest.raises(ValueError, match="not reportable"):
+        execution.record_report(out["order"]["idempotency"], {"status": "filled", "filled_qty": 10, "avg_price": 100.0})
+    assert execution._ledger_positions(engine.account_id) == {}
+    assert _fills_count() == 0
+
+
+def test_report_for_failed_ticket_is_rejected() -> None:
+    _seed_bar("SPY", NOW, 100.0)
+    _, engine = _engine(MockBroker(outcome="failed"))
+    out = engine.submit(_intent(), now=NOW)
+    assert out["status"] == "failed"
+
+    with pytest.raises(ValueError, match="not reportable"):
+        execution.record_report(out["order"]["idempotency"], {"status": "filled", "filled_qty": 10, "avg_price": 100.0})
+    assert execution._ledger_positions(engine.account_id) == {}
 
 
 def test_after_hours_entries_are_blocked_for_strategy_a() -> None:

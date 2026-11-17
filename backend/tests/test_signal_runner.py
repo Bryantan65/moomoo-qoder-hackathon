@@ -20,6 +20,7 @@ def clean_state(monkeypatch: pytest.MonkeyPatch):
         conn.execute("DELETE FROM signals WHERE meta_json LIKE '%\"signal-runner\"%'")
         conn.execute("DELETE FROM agent_runs WHERE source='signal-runner'")
         conn.execute("DELETE FROM decisions WHERE actor='signal-runner'")
+        conn.execute("DELETE FROM system_state WHERE key='signal_runner.last_refresh'")
     monkeypatch.setattr(signal_runner, "LOCK_PATH", signal_runner.LOCK_PATH.with_name(".pytest_signal.lock"))
     signal_runner.LOCK_PATH.unlink(missing_ok=True)
 
@@ -67,21 +68,22 @@ def _signal_count() -> int:
 
 
 def test_one_run_per_bar_and_no_duplicate_processing() -> None:
-    first = signal_runner.run_once(now=NOW, symbols=["SPY", "QQQ"])
+    first = signal_runner.run_once(now=NOW, symbols=["SPY", "QQQ"], refresh=False)
     assert first["status"] == "completed"
-    assert first["new_signals"] == 2
+    assert first["signals_recorded"] == 2
+    assert first["actionable"] is True
     assert first["execution"].startswith("disabled")
     runs = _runs()
     assert len(runs) == 1 and runs[0]["status"] == "completed"
 
-    second = signal_runner.run_once(now=NOW + timedelta(minutes=2), symbols=["SPY", "QQQ"])
+    second = signal_runner.run_once(now=NOW + timedelta(minutes=2), symbols=["SPY", "QQQ"], refresh=False)
     assert second["status"] == "duplicate"
     assert _signal_count() == 2
     assert len(_runs()) == 1
 
 
 def test_new_bar_starts_a_new_run(monkeypatch: pytest.MonkeyPatch) -> None:
-    signal_runner.run_once(now=NOW, symbols=["SPY"])
+    signal_runner.run_once(now=NOW, symbols=["SPY"], refresh=False)
     later_ts = BAR_TS + 1800
 
     def later_bars(symbol: str, timeframe: str):
@@ -90,7 +92,7 @@ def test_new_bar_starts_a_new_run(monkeypatch: pytest.MonkeyPatch) -> None:
         return pd.DataFrame([{"ts": later_ts, "close": 100.0}])
 
     monkeypatch.setattr(signal_runner.market_data, "load_bars", later_bars)
-    out = signal_runner.run_once(now=NOW + timedelta(minutes=30), symbols=["SPY"])
+    out = signal_runner.run_once(now=NOW + timedelta(minutes=30), symbols=["SPY"], refresh=False)
     assert out["status"] == "completed"
     assert out["run_id"] == f"signal_A_{later_ts}"
     assert len(_runs()) == 2
@@ -98,27 +100,73 @@ def test_new_bar_starts_a_new_run(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_closed_market_is_skipped_without_signals() -> None:
     saturday = datetime(2026, 11, 21, 11, 0, tzinfo=NY)
-    out = signal_runner.run_once(now=saturday, symbols=["SPY"])
+    out = signal_runner.run_once(now=saturday, symbols=["SPY"], refresh=False)
     assert out["status"] == "skipped"
     assert out["reason"] == "market closed"
     assert _signal_count() == 0
-    again = signal_runner.run_once(now=saturday + timedelta(minutes=30), symbols=["SPY"])
+    again = signal_runner.run_once(now=saturday + timedelta(minutes=30), symbols=["SPY"], refresh=False)
     assert again["status"] == "duplicate"
 
 
-def test_stale_bars_are_flagged_not_hidden() -> None:
+def test_stale_bars_are_reported_without_recording_a_signal() -> None:
     old = datetime(2026, 11, 17, 14, 0, tzinfo=NY)
-    out = signal_runner.run_once(now=old, symbols=["SPY"])
-    assert out["status"] == "completed"
+    out = signal_runner.run_once(now=old, symbols=["SPY"], refresh=False)
+    assert out["status"] == "stale"
     assert out["stale"] == ["SPY"]
+    assert out["actionable"] is False
+    assert out["signals_recorded"] == 0
     assert out["symbols"][0]["fresh"] is False
+    assert _signal_count() == 0
+    assert _runs()[0]["status"] == "stale"
+
+
+def test_refresh_pulls_bars_before_evaluation(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, str, int]] = []
+
+    def fake_import(symbol: str, timeframe: str, max_pages: int = 8) -> int:
+        calls.append((symbol, timeframe, max_pages))
+        return 7
+
+    monkeypatch.setattr(signal_runner.market_data, "import_intraday", fake_import)
+    out = signal_runner.run_once(now=NOW, symbols=["SPY"])
+    assert calls == [("SPY", "30m", signal_runner.REFRESH_PAGES)]
+    assert out["refresh"]["status"] == "ok"
+    assert out["refresh"]["rows"] == {"SPY": 7}
+    assert out["status"] == "completed"
+
+
+def test_refresh_failure_is_reported_and_cache_still_evaluated(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(symbol: str, timeframe: str, max_pages: int = 8) -> int:
+        raise RuntimeError("cli unavailable")
+
+    monkeypatch.setattr(signal_runner.market_data, "import_intraday", broken)
+    out = signal_runner.run_once(now=NOW, symbols=["SPY"])
+    assert out["refresh"]["status"] == "unavailable"
+    assert "cli unavailable" in out["refresh"]["errors"]["SPY"]
+    assert out["status"] == "completed"
+    assert _runs()[0]["status"] == "completed"
+
+
+def test_refresh_attempts_are_rate_limited(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+
+    def fake_import(symbol: str, timeframe: str, max_pages: int = 8) -> int:
+        calls.append(symbol)
+        return 1
+
+    monkeypatch.setattr(signal_runner.market_data, "import_intraday", fake_import)
+    first = signal_runner._refresh_bars(["SPY"], NOW)
+    second = signal_runner._refresh_bars(["SPY"], NOW + timedelta(seconds=5))
+    later = signal_runner._refresh_bars(["SPY"], NOW + timedelta(minutes=2))
+    assert first["status"] == "ok" and second["status"] == "cooldown" and later["status"] == "ok"
+    assert calls == ["SPY", "SPY"]
 
 
 def test_lock_prevents_overlapping_runs() -> None:
     signal_runner.LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
     signal_runner.LOCK_PATH.write_text("other-process")
     try:
-        out = signal_runner.run_once(now=NOW, symbols=["SPY"])
+        out = signal_runner.run_once(now=NOW, symbols=["SPY"], refresh=False)
     finally:
         signal_runner.LOCK_PATH.unlink(missing_ok=True)
     assert out["status"] == "locked"
@@ -129,8 +177,9 @@ def test_missing_bars_fail_without_fabricating_signals(monkeypatch: pytest.Monke
     import pandas as pd
 
     monkeypatch.setattr(signal_runner.market_data, "load_bars", lambda symbol, timeframe: pd.DataFrame())
-    out = signal_runner.run_once(now=NOW, symbols=["SPY"])
+    out = signal_runner.run_once(now=NOW, symbols=["SPY"], refresh=False)
     assert out["status"] == "failed"
-    assert out["new_signals"] == 0
+    assert out["signals_recorded"] == 0
+    assert out["actionable"] is False
     assert _signal_count() == 0
     assert _runs()[0]["status"] == "failed"

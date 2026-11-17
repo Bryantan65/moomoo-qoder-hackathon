@@ -9,9 +9,12 @@ from datetime import datetime, timezone
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
-from . import market_calendar, market_data, news_hunter, risk
+import pandas as pd
+
+from . import market_calendar, market_data, risk, strategy_noise_band as strat
 from .config import settings
 from .db import session
+from .watchdog import TIMEFRAME_LIMIT_SECONDS
 
 NY = ZoneInfo("America/New_York")
 
@@ -30,6 +33,8 @@ EXECUTION_LIMITS = {
 }
 
 OPEN_STATUSES = ("pending", "submitted", "partially_filled", "approved_pending_dispatch", "unknown")
+# Only tickets that passed the gate and were prepared for the agent may accept a broker report.
+REPORTABLE_STATUSES = {"pending", "unknown", "submitted", "partially_filled", "filled"}
 REPORT_STATUSES = {"filled", "partially_filled", "submitted", "rejected", "failed", "unknown"}
 _LOCK = threading.RLock()
 _SYMBOL_LOCKS: dict[str, threading.Lock] = defaultdict(threading.Lock)
@@ -163,6 +168,9 @@ class MockBroker:
         if self.outcome == "error":
             record.update(status="working")
             raise BrokerUnavailable("simulated transport fault")
+        if self.outcome == "failed":
+            record.update(status="rejected")
+            raise BrokerError("simulated broker fault before acceptance")
         if self.outcome == "rejected":
             record.update(status="rejected")
             return {"kind": "rejected", "broker_order_id": broker_id, "error": "simulated rejection", "raw": record}
@@ -784,34 +792,110 @@ class ExecutionEngine:
             results.append({"symbol": symbol, "close_qty": close_qty, "remaining": remaining, "flipped": flipped, "submit": outcome["status"]})
         return {"checked_at": now.isoformat(), "results": results}
 
-    def proposals(self, capital: float = 100_000.0, budget: float | None = None) -> list[dict]:
-        budget = budget or EXECUTION_LIMITS["symbol_budget"]
+    def proposals(self, capital: float = 100_000.0, now: datetime | None = None) -> dict:
+        """Strategy A proposals for the current bar, using the same rules as the backtest.
+
+        Every proposal comes from `strategy_noise_band.decide_bar`, fed with the account's actual ledger
+        position, so entries, trailing-stop exits, same-bar reversals and the session-close flatten match
+        the tested rules. Nothing is sized from a band location alone, and a stale bar produces no proposal.
+        """
+        now = _ny_today(now)
+        preflight = self.preflight()
+        if not preflight["passed"]:
+            return {"status": "unavailable", "reason": "preflight failed; verify the paper account through the agent", "proposals": [], "preflight": preflight}
+        calendar = market_calendar.session_for(now)
+        ledger = _ledger_positions(self.account_id)
+        params = strat.Params()
+        per_symbol = capital / max(len(settings.universe), 1)
         proposals: list[dict] = []
+        stale: list[str] = []
+        warming: list[str] = []
         for symbol in settings.universe:
-            confirmation = news_hunter.price_confirmation(symbol)
-            state = confirmation.get("state")
-            if state not in {"long", "short"}:
+            bars = market_data.load_bars(symbol, "30m")
+            if bars.empty:
+                warming.append(symbol)
                 continue
-            price = float(confirmation.get("close") or 0.0)
-            if price <= 0:
+            frame = strat.build_features(bars, params)
+            frame = frame[frame["sigma"].notna()]
+            if frame.empty:
+                warming.append(symbol)
                 continue
-            qty = math.floor(capital * budget / price)
-            if qty <= 0:
+            last = frame.iloc[-1]
+            age = int(now.timestamp()) - int(last["ts"])
+            if age > TIMEFRAME_LIMIT_SECONDS["30m"]:
+                stale.append(symbol)
                 continue
-            side = "buy" if state == "long" else "sell"
-            proposals.append(
-                {
-                    "strategy": "A",
-                    "symbol": symbol,
-                    "side": side,
-                    "qty": qty,
-                    "price": price,
-                    "order_type": "market",
-                    "idempotency": f"A-{state}-{symbol}-{confirmation.get('ts')}",
-                    "reference": {key: confirmation.get(key) for key in ("state", "ts", "close", "band_upper", "band_lower")},
-                }
+            position = float(ledger.get(symbol, {}).get("qty") or 0.0)
+            qty_for_day = strat._size_for_day(params, per_symbol, float(last["session_open"]), float(last["session_vol"]) if pd.notna(last["session_vol"]) else None)
+            actions = strat.decide_bar(
+                close=float(last["close"]),
+                band_upper=float(last["band_upper"]),
+                band_lower=float(last["band_lower"]),
+                vwap=float(last["vwap"]),
+                is_last_bar=bool(last["is_last_bar"]),
+                position=position,
+                qty_for_day=qty_for_day,
+                mode=params.mode,
+                allow_same_bar_reversal=params.allow_same_bar_reversal,
             )
-        return proposals
+            regular = calendar.phase == "open" and now < calendar.entry_cutoff
+            for action in actions:
+                kind = action["action"]
+                is_exit = kind.startswith("exit")
+                if not is_exit and not regular:
+                    continue  # entries are regular-session only, matching the execution gate
+                qty = abs(position) if is_exit else float(action.get("qty") or 0.0)
+                if qty <= 0:
+                    continue
+                proposals.append(
+                    {
+                        "strategy": strat.STRATEGY_KEY,
+                        "symbol": symbol,
+                        "action": kind,
+                        "side": "buy" if kind in {"enter_long", "exit_short"} else "sell",
+                        "qty": qty,
+                        "price": round(float(last["close"]), 4),
+                        "order_type": "market" if regular else "limit",
+                        "limit_price": None if regular else round(float(last["close"]), 4),
+                        "idempotency": f"A-{kind}-{symbol}-{int(last['ts'])}",
+                        "reason": action["reason"],
+                        "reference": {
+                            "ts": int(last["ts"]),
+                            "session": str(last["session"]),
+                            "tod": last["tod"],
+                            "close": round(float(last["close"]), 4),
+                            "band_upper": round(float(last["band_upper"]), 4),
+                            "band_lower": round(float(last["band_lower"]), 4),
+                            "vwap": round(float(last["vwap"]), 4),
+                            "position": position,
+                            "qty_for_day": qty_for_day,
+                            "bar_age_seconds": age,
+                        },
+                    }
+                )
+        if stale and not proposals:
+            status = "stale"
+            reason = f"no proposal: {', '.join(stale)} bar(s) older than {TIMEFRAME_LIMIT_SECONDS['30m'] // 60} minutes"
+        elif proposals:
+            status = "ok"
+            reason = f"{len(proposals)} proposal(s) from the {calendar.phase} session"
+        elif warming:
+            status = "warming_up"
+            reason = f"no completed sessions with bands yet for {', '.join(warming)}"
+        else:
+            status = "none"
+            reason = f"no action from the Strategy A rules in the {calendar.phase} session"
+        return {
+            "status": status,
+            "reason": reason,
+            "as_of": now.isoformat(),
+            "session": calendar.to_dict(),
+            "capital": capital,
+            "per_symbol_capital": per_symbol,
+            "stale": stale,
+            "warming_up": warming,
+            "proposals": proposals,
+        }
 
 
 def get_engine() -> ExecutionEngine:
@@ -895,6 +979,11 @@ def record_report(idempotency: str, report: dict) -> dict:
         order = engine._load_order(idempotency)
         if not order:
             raise KeyError(idempotency)
+        ticket_status = str(order.get("status") or "")
+        if ticket_status not in REPORTABLE_STATUSES:
+            raise ValueError(
+                f"ticket status {ticket_status!r} is not reportable; only approved, dispatched tickets accept a broker report"
+            )
         status = str(report.get("status") or "unknown").strip().lower()
         if status not in REPORT_STATUSES:
             raise ValueError(f"unsupported report status {status!r}")

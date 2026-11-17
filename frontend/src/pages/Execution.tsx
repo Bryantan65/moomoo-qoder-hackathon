@@ -173,7 +173,7 @@ export default function Execution() {
             </div>
             <p className="small muted" style={{ lineHeight: 1.6 }}>
               Missed ticks block automated entries. Reconciliation compares the broker book with the engine ledger and resolves unknown
-              fills without resubmitting.
+              fills without resubmitting. Both actions require the operator control token from the top-bar control chip.
             </p>
           </Card>
 
@@ -217,7 +217,7 @@ export default function Execution() {
           </button>
         }
       >
-        {proposals?.status === "unavailable" ? (
+        {proposals?.status === "unavailable" || proposals?.status === "stale" ? (
           <Notice tone="warn">{proposals.reason}</Notice>
         ) : proposals?.proposals.length ? (
           <>
@@ -227,10 +227,10 @@ export default function Execution() {
                   <tr>
                     <th>Strategy</th>
                     <th>Symbol</th>
-                    <th>Side</th>
+                    <th>Action</th>
                     <th className="num">Qty</th>
                     <th className="num">Price</th>
-                    <th>State</th>
+                    <th>Reason</th>
                     <th>Idempotency</th>
                     <th />
                   </tr>
@@ -241,11 +241,11 @@ export default function Execution() {
                       <td className="mono">{p.strategy}</td>
                       <td className="mono">{p.symbol}</td>
                       <td>
-                        <Badge tone={p.side === "buy" ? "green" : "red"}>{p.side}</Badge>
+                        <Badge tone={p.side === "buy" ? "green" : "red"}>{p.action}</Badge>
                       </td>
                       <td className="num">{p.qty}</td>
                       <td className="num">{money(p.price)}</td>
-                      <td className="mono small">{String(p.reference.state ?? "—")}</td>
+                      <td className="mono small">{p.reason}</td>
                       <td className="mono small">{p.idempotency}</td>
                       <td>
                         <button className="btn" disabled={busy} onClick={() => evaluate(p)}>
@@ -258,14 +258,15 @@ export default function Execution() {
               </table>
             </div>
             <Notice>
-              Evaluation is read-only. Submitting additionally requires the delivery gate, automation opt-in and an approved ticket executed by
-              the agent.
+              Proposals replay Strategy A's tested rules — entries, trailing stop at max(band, VWAP), same-bar reversal and the
+              session-close flatten — from the ledger position. Evaluation is read-only. Submitting additionally requires the
+              delivery gate, automation opt-in and an approved ticket executed by the agent.
             </Notice>
           </>
         ) : proposals ? (
-          <Empty title="No proposals right now">Strategy A has no confirmed band breakout, or the reference price is unavailable.</Empty>
+          <Empty title="No action right now">{proposals.reason ?? "Strategy A has no action on the latest bar."}</Empty>
         ) : (
-          <Empty title="Proposals not loaded">Proposals come from Strategy A's confirmed price bands and require a verified account equity.</Empty>
+          <Empty title="Proposals not loaded">Proposals replay Strategy A's bar rules and require a verified account equity.</Empty>
         )}
 
         {evaluation && (

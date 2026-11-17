@@ -29,12 +29,12 @@ Moomoo × Qoder AI Trading Agent Challenge (17–28 Nov 2026).
 | Submission readiness report | Written (status, blockers, open questions, evidence) | `docs/submission-readiness.md` |
 
 **Real results snapshot** (no leverage, moomoo retail fees + $0.001/share slippage assumption, buy & hold fee-free over
-the same window): QQQ long_short +5.97% (Sharpe 0.71) leads Strategy A; the equal-capital portfolio returns **+4.26%**
-against buy & hold **+10.56%** and matched risk **+3.20%**. Strategy C returns +1.9–2.6% with ~2% exposure. Every
-backtest trails buy & hold on this sample — reported as measured, not tuned. Switching from the old $0.0035/share
-assumption to the evidenced schedule (SEC fee on sells) moved SPY −0.29 pp and QQQ −0.26 pp, but raised IWM +0.14 pp,
-because the ad valorem SEC fee is cheaper than the old per-share assumption below ≈$340.
-Full table: `docs/IMPLEMENTATION_LOG.md`, methodology: `docs/strategy-a.md`.
+the same window; re-run 2026-11-17 on the current cache): QQQ long_short +8.25% (Sharpe 0.98) leads Strategy A, IWM
++7.86% (0.92), SPY +0.95% (0.18). The equal-capital portfolio returns **+5.62%** (Sharpe 0.88, max DD −3.63%, $514 fees,
+27% average exposure) against buy & hold **+10.56%** and matched risk **+3.11%**. Every backtest trails buy & hold on
+this sample — reported as measured, not tuned. Charging the paper-competition schedule instead ($0.99/order) raises fees
+to $1,467 and lowers the portfolio to +4.68% (Sharpe 0.74) — see `DECISIONS.md` §5. Full table:
+`docs/IMPLEMENTATION_LOG.md`, methodology: `docs/strategy-a.md`.
 
 **Blocked:** the CLI is logged out (`token.status = not logged_in`, `permissions quote:false trade:false`). That blocks the
 account funds snapshot (HTTP 403), 1-minute bar import (and therefore the 1-minute VWAP validation), unusual-activity
@@ -44,7 +44,7 @@ live feed and the Intelligence page work today. Re-login (quote scope only) rema
 requested.
 Structural account checks (5829922, visible, competition, not 5825020) pass. Short selling is **confirmed read-only** through
 the MCP connector (`sim_trade_max_buy_sell`: `max_sell_short_qty` 225 for US.SPY); the CLI-backed funds path is still blocked
-by the logged-out token. The paper execution engine exists, is covered by 44 execution tests inside a **114-test** suite, and
+by the logged-out token. The paper execution engine exists, is covered by 54 execution/auth tests inside a **135-test** suite, and
 delivery is hard-disabled: no order has been submitted. Session rules (4:00–20:00 ET, holidays, early closes, order-type
 restrictions) are enforced by the risk gate from the NYSE calendar; every rule and every assumption is listed in
 `DECISIONS.md`. The CLI-backed `moomoo-unusual-*` skills are not installed and stay uninstalled; any install must name each
@@ -130,15 +130,26 @@ curl -X POST http://127.0.0.1:8000/api/data/import
 
 `POST /api/execution/agent-state` and `POST /api/execution/report` are the agent trust boundary. Both require the
 `X-Agent-Token` header matching the server-side `EXECUTION_AGENT_TOKEN`; when no token is configured they return 503
-(fail closed). Report `filled_qty` is cumulative per ticket: repeated reports never add shares twice.
+(fail closed). Report `filled_qty` is cumulative per ticket: repeated reports never add shares twice, and a report naming
+a ticket that was blocked, delivery-disabled, failed or rejected is refused.
+
+`POST /api/execution/{submit,reconcile,flatten,heartbeat}` and `POST /api/risk/kill-switch` are operator controls. Each
+requires `X-Control-Token` matching the server-side `CONTROL_TOKEN`; unset means 503, missing or wrong means 401. The
+dashboard stores the token in `sessionStorage` only (top-bar control chip). `POST /api/execution/evaluate` stays open:
+it records an intent and an evaluation and delivers nothing.
+
+`POST /api/signals/run` refreshes 30-minute bars (60 s cooldown) and records signals only for fresh bars. A run that is
+`stale` records nothing and reports `actionable: false`; see `docs/cloud-schedule.md`.
 
 ## Open decisions
 
 - Exact three-ticker requirement is unresolved with organizers; SPY/QQQ/IWM are tested independently, not assumed.
 - 30-minute VWAP approximates the paper's 1-minute VWAP until finer data is imported.
 - Same-bar reversal is a configurable deviation; the published paper evaluates stops without reversal.
-- Fees: the backtester applies the evidenced moomoo schedule ($0 commission, SEC fee on sells) plus a labelled slippage
-  assumption; whether paper fills are charged is unconfirmed (organizer question Q2).
+- Fees: the backtester applies the evidenced moomoo retail schedule ($0 commission, SEC fee on sells) plus a labelled
+  slippage assumption, and also ships a selectable paper-competition model ($0.99/order platform fee, TAF on sells,
+  capped at $8.30). Which schedule the competition paper fills actually charge is unconfirmed (questions Q2/Q7); the
+  sensitivity is ~0.9 pp of portfolio return per `DECISIONS.md` §5.
 - Cloud cadence: the observed 60-minute minimum claim is **not** a Qoder limit — the CLI scheduled-task reference documents
   5-field cron with no minimum. No schedule has been created; a signal-only run needs approval first, and the existing
   cloud environment has networking and package managers disabled (see `docs/submission-readiness.md` §4).

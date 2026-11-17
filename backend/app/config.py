@@ -46,6 +46,7 @@ class Settings:
     execution_adapter: str
     moomoo_bin: str
     agent_token: str
+    control_token: str
     universe: tuple[str, ...] = ("SPY", "QQQ", "IWM")
     bar_timeframes: tuple[str, ...] = ("1d", "30m")
     raw: dict = field(default_factory=dict)
@@ -93,6 +94,7 @@ def load_settings() -> Settings:
         execution_adapter=str(execution.get("adapter", "mcp_ticket")),
         moomoo_bin=os.environ.get("MOOMOO_BIN", "moomoo"),
         agent_token=os.environ.get("EXECUTION_AGENT_TOKEN", "").strip(),
+        control_token=os.environ.get("CONTROL_TOKEN", "").strip(),
         universe=universe,
         raw=raw,
     )

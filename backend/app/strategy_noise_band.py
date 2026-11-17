@@ -176,6 +176,51 @@ def _size_for_day(params: Params, equity_prev: float, session_open: float, sessi
     return float(np.floor(equity_prev * multiplier / session_open))
 
 
+def decide_bar(
+    *,
+    close: float,
+    band_upper: float,
+    band_lower: float,
+    vwap: float,
+    is_last_bar: bool,
+    position: float,
+    qty_for_day: float,
+    mode: str,
+    allow_same_bar_reversal: bool,
+) -> list[dict]:
+    """Every rule the backtest applies on one 30-minute bar, in evaluation order.
+
+    The backtest loop and the live proposal builder both call this function so a proposal cannot drift
+    from the tested rules: forced close on the last bar, trailing stop at max(band, VWAP) for longs and
+    min(band, VWAP) for shorts, optional same-bar reversal, then a fresh entry when flat.
+    """
+    if is_last_bar:
+        if position > 0:
+            return [{"action": "exit_long", "reason": "session_close"}]
+        if position < 0:
+            return [{"action": "exit_short", "reason": "session_close"}]
+        return []
+    if position > 0:
+        if close < max(band_upper, vwap):
+            actions = [{"action": "exit_long", "reason": "trailing_stop"}]
+            if allow_same_bar_reversal and mode == "long_short" and close < band_lower:
+                actions.append({"action": "enter_short", "reason": "cross_below_lower_band", "qty": qty_for_day})
+            return actions
+        return []
+    if position < 0:
+        if close > min(band_lower, vwap):
+            actions = [{"action": "exit_short", "reason": "trailing_stop"}]
+            if allow_same_bar_reversal and mode == "long_short" and close > band_upper:
+                actions.append({"action": "enter_long", "reason": "cross_above_upper_band", "qty": qty_for_day})
+            return actions
+        return []
+    if close > band_upper:
+        return [{"action": "enter_long", "reason": "cross_above_upper_band", "qty": qty_for_day}]
+    if close < band_lower and mode == "long_short":
+        return [{"action": "enter_short", "reason": "cross_below_lower_band", "qty": qty_for_day}]
+    return []
+
+
 def run_backtest(
     bars: pd.DataFrame,
     params: Params,
@@ -218,7 +263,6 @@ def run_backtest(
             day_start_equity[session] = cash + position * row.session_open
             day_qty[session] = _size_for_day(params, day_start_equity[session], row.session_open, row.session_vol)
 
-        can_enter = not row.is_last_bar
         upper, lower, vwap = row.band_upper, row.band_lower, row.vwap
         close = row.close
 
@@ -299,41 +343,25 @@ def run_backtest(
                 }
             )
 
-        # Forced exit at the session close, before any other logic.
-        if row.is_last_bar:
-            if side == "long":
-                close_position(row.ts, close, "session_close")
-            elif side == "short":
-                close_position(row.ts, close, "session_close")
-        else:
-            if side == "long":
-                stop = max(upper, vwap)
-                if close < stop:
-                    close_position(row.ts, close, "trailing_stop")
-                    if (
-                        params.allow_same_bar_reversal
-                        and params.mode == "long_short"
-                        and close < lower
-                        and can_enter
-                    ):
-                        open_position("short", row.ts, close, "cross_below_lower_band")
-            elif side == "short":
-                stop = min(lower, vwap)
-                if close > stop:
-                    close_position(row.ts, close, "trailing_stop")
-                    if (
-                        params.allow_same_bar_reversal
-                        and params.mode == "long_short"
-                        and close > upper
-                        and can_enter
-                    ):
-                        open_position("long", row.ts, close, "cross_above_upper_band")
-
-            if side is None and can_enter:
-                if close > upper:
-                    open_position("long", row.ts, close, "cross_above_upper_band")
-                elif close < lower and params.mode == "long_short":
-                    open_position("short", row.ts, close, "cross_below_lower_band")
+        # Forced exit at the session close, trailing stops and entries all come from decide_bar so the
+        # live proposal path cannot diverge from these tested rules.
+        for action in decide_bar(
+            close=close,
+            band_upper=upper,
+            band_lower=lower,
+            vwap=vwap,
+            is_last_bar=bool(row.is_last_bar),
+            position=position,
+            qty_for_day=day_qty.get(session, 0.0),
+            mode=params.mode,
+            allow_same_bar_reversal=params.allow_same_bar_reversal,
+        ):
+            if action["action"] in {"exit_long", "exit_short"}:
+                close_position(row.ts, close, action["reason"])
+            elif action["action"] == "enter_long":
+                open_position("long", row.ts, close, action["reason"])
+            else:
+                open_position("short", row.ts, close, action["reason"])
 
         if position != 0:
             position_bars += 1

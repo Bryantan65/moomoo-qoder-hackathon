@@ -566,3 +566,74 @@ skipped, stale bars flagged, lock prevents overlap, missing bars fail without fa
 ### Tests — 114 passed
 
 No code path to an order was added or executed; delivery remains disabled.
+
+## Session 12 — Review findings: proposal parity, operator auth, fill-report guard, freshness, fees, cloud minimum
+
+Addressing the independent review of `c593ffb` (six findings). Order submission and delivery stay disabled; no order was
+evaluated, submitted or scheduled.
+
+### 1. Strategy A proposals replay the tested rules
+
+- New `strategy_noise_band.decide_bar()` is the single decision function for one bar: forced session-close flatten,
+  trailing stop at `max(band_upper, VWAP)` / `min(band_lower, VWAP)`, optional same-bar reversal, then fresh entry.
+  `run_backtest` now calls it, so the backtest and the live path cannot drift.
+- `ExecutionEngine.proposals()` no longer calls `news_hunter.price_confirmation()`. It builds features, refuses bars older
+  than 900 s, reads the ledger position, sizes with `_size_for_day` on per-symbol capital, and emits entry/exit/reversal
+  actions from `decide_bar`. Response gains `action`, `reason`, `status`
+  (`ok`/`stale`/`warming_up`/`none`/`unavailable`) plus `stale` and `warming_up` lists.
+- `test_proposals.py` (5): every rule through `decide_bar`; a full backtest signal stream replayed action-for-action;
+  live proposal entry sizing; session-close exit from a held ledger position; stale bars produce no proposal.
+
+### 2. Operator write boundary
+
+- New `require_control_token` dependency: `X-Control-Token` vs `CONTROL_TOKEN`, `compare_digest`, **503 when unset**,
+  401 when missing/wrong. Applied to `POST /api/execution/{submit,reconcile,flatten,heartbeat}` and
+  `POST /api/risk/kill-switch`.
+- `/api/execution/evaluate` intentionally stays open: it records an intent and evaluation and delivers nothing; it is the
+  dashboard simulator. Documented in README and `docs/risk-policy.md`.
+- Health/config expose `control_token_configured`. Dashboard gains a top-bar control chip storing the token in
+  `sessionStorage` only.
+- `test_control_token.py` (6): 401 without/with wrong token on all five endpoints, 503 when unconfigured, heartbeat and
+  kill-switch succeed with the token, and submit remains `blocked`/`blocked_disabled` even with a valid token.
+
+### 3. Fill-report safety
+
+- `record_report()` now refuses tickets outside `REPORTABLE_STATUSES` (`pending`, `unknown`, `submitted`,
+  `partially_filled`, `filled`) — blocked, delivery-disabled, failed and rejected tickets cannot be filled by report.
+- `MockBroker` gained a pre-acceptance `failed` outcome so the regression is testable.
+- +3 tests: blocked, blocked_disabled and failed tickets each raise `ValueError` and leave the ledger, fills and ticket
+  status untouched.
+
+### 4. Signal freshness
+
+- `run_once()` refreshes bars first: `market_data.import_intraday(symbol, "30m", max_pages=2)`, rate-limited to once per
+  60 s via `system_state.signal_runner.last_refresh`; per-symbol failures are reported and cached bars are still
+  evaluated.
+- Signals are recorded **only for fresh bars**. New `stale` outcome (`actionable: false`, `signals_recorded: 0`, no
+  `signals` row) separates a completed-but-stale pass from an actionable one. Payload adds `actionable`, `refresh`,
+  `stale`. CLI gains `--no-refresh`; `POST /api/signals/run` accepts `refresh`.
+- `test_signal_runner.py` (9): refresh called before evaluation, refresh failure reported with cache evaluation, cooldown,
+  stale pass records nothing, plus the existing idempotency/lock/skip cases.
+
+### 5. Competition fees
+
+- `moomoo_paper_competition_2026_11` cost model added from the moomoo SG paper-competition rules §6.9 ($0.99/order,
+  TAF 0.000166/share sells capped $8.30, no SEC/CAT). The Qoder event post publishes no fee table.
+- Retail stays the default; `params.cost_model` selects the event model. `DECISIONS.md` §5 records the source, the
+  sensitivity and question Q7.
+- Sensitivity (current cache, isolated DB copy): portfolio +5.62% → +4.68%, fees $514 → $1,467, Sharpe 0.88 → 0.74;
+  single symbols move <0.05 pp.
+
+### 6. Cloud minimum
+
+- `docs/cloud-schedule.md` now specifies the smallest viable environment (Python 3.12, package installs or a prebuilt
+  image, `webapi.moomoo.com`, moomoo CLI + headless token on a persistent volume), the persistence options
+  (`TRADING_DB_PATH` + volume, or a committed artifact that would need a small import endpoint) and the activation
+  checklist. Nothing was created; no recurring run exists.
+- `docs/submission-readiness.md`, `README.md`, `docs/strategy-a.md`, `docs/risk-policy.md` updated with the new
+  boundaries, counts and the re-measured results.
+
+### Tests — 135 passed
+
+`python -m pytest tests -q` → **135 passed**; `npx tsc -b` clean. Next run remains blocked on user decisions (Q7, cloud
+approval, CLI re-login, order authorization).

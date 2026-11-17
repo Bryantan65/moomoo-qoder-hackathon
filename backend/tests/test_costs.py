@@ -39,6 +39,24 @@ def test_unknown_cost_model_fails_loudly() -> None:
         costs.get("not_a_model")
 
 
+def test_paper_competition_charges_a_flat_platform_fee_per_order() -> None:
+    model = costs.get("moomoo_paper_competition_2026_11")
+    assert model.fees(100, 740.0, is_buy=True) == pytest.approx(0.99)
+    assert model.fees(1, 1.0, is_buy=True) == pytest.approx(0.99)
+
+
+def test_paper_competition_sell_adds_capped_taf_and_no_sec_fee() -> None:
+    model = costs.get("moomoo_paper_competition_2026_11")
+    assert model.fees(100, 740.0, is_buy=False) == pytest.approx(0.99 + 100 * 0.000166)
+    capped = model.fees(100_000, 740.0, is_buy=False)
+    assert capped == pytest.approx(0.99 + 8.30)
+
+
+def test_paper_competition_model_is_selectable_by_params() -> None:
+    params = strat.Params.from_dict({"cost_model": "moomoo_paper_competition_2026_11"})
+    assert params.costs().model_id == "moomoo_paper_competition_2026_11"
+
+
 def test_params_default_to_the_evidenced_model_and_allow_slippage_override() -> None:
     params = strat.Params.from_dict({})
     assert params.cost_model == "moomoo_us_retail_2026_10"

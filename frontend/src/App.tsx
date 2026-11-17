@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, type Config, type Health, type Overview } from "./api";
+import { api, controlToken, setControlToken, type Config, type Health, type Overview } from "./api";
 import OverviewPage from "./pages/Overview";
 import StrategiesPage from "./pages/Strategies";
 import IntelligencePage from "./pages/Intelligence";
@@ -46,6 +46,73 @@ function useClock(): string {
   const et = now.toLocaleTimeString("en-US", { timeZone: "America/New_York", hour12: false });
   const utc = now.toISOString().slice(11, 19);
   return `${utc}Z · ${et} ET`;
+}
+
+function ControlTokenChip({ configured }: { configured: boolean }) {
+  const [stored, setStored] = useState(controlToken());
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState("");
+
+  const save = () => {
+    const next = draft.trim();
+    if (!next) return;
+    setControlToken(next);
+    setStored(next);
+    setDraft("");
+    setOpen(false);
+  };
+
+  const clear = () => {
+    setControlToken("");
+    setStored("");
+    setOpen(false);
+  };
+
+  return (
+    <span className="control-chip">
+      <button
+        type="button"
+        className={`chip chip-button ${stored ? "ok" : "warn"}`}
+        onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+      >
+        <span className="dot" />
+        {stored ? "Control ready" : "Control locked"}
+      </button>
+      {open && (
+        <form
+          className="control-pop"
+          onSubmit={(event) => {
+            event.preventDefault();
+            save();
+          }}
+        >
+          <span className="small muted">
+            {configured
+              ? "Operator token required for order gates, flatten, reconcile, heartbeat and the kill switch."
+              : "The server has no CONTROL_TOKEN configured; operator endpoints answer 503 until it is set."}
+          </span>
+          <input
+            type="password"
+            autoComplete="off"
+            placeholder="X-Control-Token"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+          />
+          <div className="row">
+            <button className="btn" type="submit" disabled={!draft.trim()}>
+              Save
+            </button>
+            {stored && (
+              <button className="btn" type="button" onClick={clear}>
+                Clear
+              </button>
+            )}
+          </div>
+        </form>
+      )}
+    </span>
+  );
 }
 
 export default function App() {
@@ -157,6 +224,7 @@ export default function App() {
             <span className="dot" />
             {delivery ? "Paper delivery armed" : "Orders disabled"}
           </span>
+          <ControlTokenChip configured={Boolean(health?.execution?.control_token_configured)} />
           <span className="spacer" />
           <span className="clock">{clock}</span>
         </header>

@@ -1,15 +1,18 @@
 """Signal-only scheduled run for Strategy A.
 
-Reads the stored 30-minute bar cache, computes the current band state for the
-configured universe and records the result as a signal plus a decision. It never
-imports the execution engine, never evaluates an order and never calls moomoo.
+The run pulls the newest 30-minute bars (best effort, rate limited), computes the
+current band state for the configured universe and records the result as a signal
+plus a decision. A bar older than the 30-minute freshness limit is never turned
+into a signal: the run is recorded as `stale` instead. The runner never imports
+the execution engine, never evaluates an order and never calls moomoo for trading.
 
 Idempotency: the run id is derived from the newest bar timestamp, so a repeated or
 overlapping trigger for the same bar records one run. `agent_runs.id` is the primary
 key and the insert-or-ignore decides which trigger owns the run. A lock file keeps
 two local processes from evaluating at the same moment.
 
-CLI: `python -m app.signal_runner` prints the run summary as JSON.
+CLI: `python -m app.signal_runner` prints the run summary as JSON; `--no-refresh`
+evaluates the cached bars only.
 """
 
 from __future__ import annotations
@@ -31,6 +34,9 @@ AGENT = "strategy-a-signals"
 LOCK_PATH = Path(__file__).resolve().parent.parent.parent / "data" / ".signal_runner.lock"
 LOCK_STALE_SECONDS = 15 * 60
 RUN_STALE_SECONDS = 20 * 60
+REFRESH_COOLDOWN_SECONDS = 60
+REFRESH_PAGES = 2
+REFRESH_STATE_KEY = "signal_runner.last_refresh"
 
 ACTION = {"long": "signal_long", "short": "signal_short", "flat": "signal_flat"}
 
@@ -109,7 +115,54 @@ def _record_signal(run_id: str, snap: dict, now: datetime) -> bool:
         return cursor.rowcount > 0
 
 
-def run_once(now: datetime | None = None, symbols: list[str] | None = None) -> dict:
+def _refresh_bars(symbols: list[str], now: datetime) -> dict:
+    """Pull the newest 30m bars before evaluating. Failures are reported, never hidden.
+
+    The attempt is stamped in system_state so a retry loop or a manual button cannot
+    hammer the moomoo CLI; failed attempts also back off for the same cooldown.
+    """
+    with session() as conn:
+        row = conn.execute("SELECT value FROM system_state WHERE key=?", (REFRESH_STATE_KEY,)).fetchone()
+    if row:
+        try:
+            last = datetime.fromisoformat(row["value"])
+        except ValueError:
+            last = None
+        if last is not None:
+            if last.tzinfo is None:
+                last = last.replace(tzinfo=timezone.utc)
+            age = (now - last).total_seconds()
+            if 0 <= age < REFRESH_COOLDOWN_SECONDS:
+                return {
+                    "status": "cooldown",
+                    "attempted_at": _iso(now),
+                    "rows": {},
+                    "errors": {},
+                    "detail": f"last refresh {int(age)}s ago",
+                }
+    rows: dict[str, int] = {}
+    errors: dict[str, str] = {}
+    for symbol in symbols:
+        try:
+            rows[symbol] = market_data.import_intraday(symbol, "30m", max_pages=REFRESH_PAGES)
+        except Exception as exc:  # CLI or auth failures must be reported per symbol
+            errors[symbol] = str(exc)[:500]
+    if errors and len(errors) == len(symbols):
+        status = "unavailable"
+    elif errors:
+        status = "partial"
+    else:
+        status = "ok"
+    with session() as conn:
+        conn.execute(
+            "INSERT INTO system_state(key, value, updated_at) VALUES (?,?,?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+            (REFRESH_STATE_KEY, _iso(now), _iso(now)),
+        )
+    return {"status": status, "attempted_at": _iso(now), "rows": rows, "errors": errors}
+
+
+def run_once(now: datetime | None = None, symbols: list[str] | None = None, refresh: bool = True) -> dict:
     """Evaluate the universe once. Returns a JSON-serialisable summary; never raises for expected states."""
     now = (now or datetime.now(market_calendar.NY))
     if now.tzinfo is None:
@@ -149,8 +202,15 @@ def run_once(now: datetime | None = None, symbols: list[str] | None = None) -> d
                 "evaluated_at": _iso(now),
             }
 
+        refresh_result: dict = (
+            _refresh_bars(symbols, now)
+            if refresh
+            else {"status": "skipped", "detail": "refresh not requested; cached bars only"}
+        )
         snapshots = [_snapshot(symbol, now) for symbol in symbols]
         ready = [snap for snap in snapshots if snap.get("status") == "ready"]
+        fresh = [snap for snap in ready if snap.get("fresh")]
+        stale = [snap["symbol"] for snap in ready if not snap.get("fresh")]
         newest = max((int(snap["ts"]) for snap in ready), default=None)
         run_id = f"signal_A_{newest}" if newest is not None else f"signal_A_{now.strftime('%Y%m%dT%H%M')}"
 
@@ -180,21 +240,32 @@ def run_once(now: datetime | None = None, symbols: list[str] | None = None) -> d
                     "UPDATE agent_runs SET started_at=?, status='running' WHERE id=?", (started, run_id)
                 )
 
-        new_signals = sum(_record_signal(run_id, snap, now) for snap in ready)
-        stale = [snap["symbol"] for snap in ready if not snap["fresh"]]
-        status = "completed" if ready else "failed"
-        if ready:
-            summary = f"{len(ready)}/{len(symbols)} symbols evaluated; {new_signals} new signal(s)"
+        new_signals = sum(_record_signal(run_id, snap, now) for snap in fresh)
+        if fresh:
+            status = "completed"
+            summary = f"{len(fresh)}/{len(symbols)} fresh symbols evaluated; {new_signals} new signal(s)"
             if stale:
-                summary += f"; stale: {', '.join(stale)}"
+                summary += f"; stale, not recorded: {', '.join(stale)}"
+        elif ready:
+            status = "stale"
+            limit = TIMEFRAME_LIMIT_SECONDS["30m"]
+            summary = (
+                f"no fresh 30m bar within {limit}s; {len(stale)} cached symbol(s) skipped, "
+                "no signal recorded, no action taken"
+            )
         else:
+            status = "failed"
             summary = "no bars available for the configured universe"
+        if refresh_result["status"] in {"unavailable", "partial"}:
+            summary += f"; refresh {refresh_result['status']} ({len(refresh_result['errors'])} error(s))"
         payload = {
             "status": status,
             "run_id": run_id,
-            "symbols": snapshots,
-            "new_signals": new_signals,
+            "actionable": new_signals > 0,
+            "signals_recorded": new_signals,
             "stale": stale,
+            "refresh": refresh_result,
+            "symbols": snapshots,
             "session": calendar.to_dict(),
             "execution": "disabled; no order was evaluated or sent",
         }
@@ -213,10 +284,14 @@ def run_once(now: datetime | None = None, symbols: list[str] | None = None) -> d
         _release_lock()
 
 
-def main() -> int:
-    result = run_once()
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    if "--help" in args or "-h" in args:
+        print("usage: python -m app.signal_runner [--no-refresh]")
+        return 0
+    result = run_once(refresh="--no-refresh" not in args)
     print(json.dumps(result, indent=1, default=str))
-    return 0 if result["status"] in {"completed", "skipped", "duplicate"} else 1
+    return 0 if result["status"] in {"completed", "stale", "skipped", "duplicate"} else 1
 
 
 if __name__ == "__main__":

@@ -117,6 +117,9 @@ export default function Risk() {
                 Release
               </button>
             </div>
+            <p className="small muted" style={{ marginBottom: 0 }}>
+              Both actions require the operator control token from the top-bar control chip.
+            </p>
           </Card>
         </div>
 

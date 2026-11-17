@@ -281,6 +281,41 @@ a {
   box-shadow: 0 0 8px rgba(255, 107, 107, 0.7);
 }
 
+.control-chip {
+  position: relative;
+  display: inline-flex;
+}
+
+.chip-button {
+  background: transparent;
+  cursor: pointer;
+}
+
+.chip-button:hover {
+  border-color: var(--accent);
+}
+
+.control-pop {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 40;
+  width: 310px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.5);
+  text-align: left;
+}
+
+.control-pop input {
+  width: 100%;
+}
+
 .clock {
   font-family: var(--mono);
   font-size: 11px;

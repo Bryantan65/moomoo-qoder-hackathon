@@ -50,10 +50,16 @@ Lower(t)         = min( Open(t), Close(t-1, 16:00) ) * (1 - sigma)
 | Model | Composition | Status |
 | --- | --- | --- |
 | `moomoo_us_retail_2026_10` (default) | $0 commission, $0 platform fee, SEC fee 0.0000206 × notional on sells (min $0.01), TAF $0.00/share sells, CAT $0.000003/share, + $0.001/share slippage | Broker fees confirmed against the moomoo US fee schedule (updated 2026-10-01); slippage is an assumption |
+| `moomoo_paper_competition_2026_11` | $0.99 platform fee per order, $0 commission, TAF 0.000166/share on sells (capped $8.30), no SEC fee, no CAT, + $0.001/share slippage | Selectable per run (`params.cost_model`); the schedule published for moomoo's US paper competitions. The Qoder event post has no fee table, so this is the closest evidenced rule — `DECISIONS.md` §5, question Q7 |
 | `paper_v2_legacy` | $0.0035/share commission both ways + $0.001/share slippage | Reproduces the pre-parameterisation matrix |
 
 Because the SEC fee is ad valorem, the evidenced schedule costs **more** than the old assumption for expensive ETFs
 (≈$0.0152/share on a $740 SPY sell versus $0.0035) and **less** for cheap ones (≈$0.0049/share on a $240 IWM sell).
+
+Charging the paper-competition model instead costs mostly through the flat $0.99 per order: 736 portfolio trades raise
+fees from $514 to $1,467 and lower the equal-capital portfolio from +5.62% (Sharpe 0.88) to +4.68% (0.74). Single-symbol
+returns move by less than 0.05 pp. Until Q7 is answered, reported net performance uses the retail schedule and the
+sensitivity is disclosed rather than blended.
 
 VWAP is cumulative within the session from typical price × volume. The dashboard shows bands, VWAP, σ and the implied
 signal from the newest stored bar.

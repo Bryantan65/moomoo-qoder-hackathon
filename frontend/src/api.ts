@@ -1,9 +1,21 @@
 export type Json = Record<string, unknown>;
 
+export const controlToken = () => sessionStorage.getItem("controlToken") ?? "";
+
+export const setControlToken = (token: string) => {
+  if (token) sessionStorage.setItem("controlToken", token);
+  else sessionStorage.removeItem("controlToken");
+};
+
+const controlHeaders = (): Record<string, string> =>
+  controlToken() ? { "X-Control-Token": controlToken() } : {};
+
+const withControl = (init: RequestInit): RequestInit => ({ ...init, headers: controlHeaders() });
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api${path}`, {
-    headers: { "Content-Type": "application/json" },
     ...init,
+    headers: { "Content-Type": "application/json", ...(init?.headers as Record<string, string>) },
   });
   const text = await response.text();
   let body: unknown = null;
@@ -46,10 +58,10 @@ export const api = {
   importData: () => request<{ results: ImportResult[] }>("/data/import", { method: "POST" }),
   risk: () => request<RiskView>("/risk"),
   killSwitch: (engaged: boolean, reason: string) =>
-    request<{ kill_switch: boolean }>("/risk/kill-switch", {
-      method: "POST",
-      body: JSON.stringify({ engaged, reason }),
-    }),
+    request<{ kill_switch: boolean }>(
+      "/risk/kill-switch",
+      withControl({ method: "POST", body: JSON.stringify({ engaged, reason }) }),
+    ),
   checkOrder: (payload: OrderCheckPayload) =>
     request<OrderCheck>(`/risk/check-order`, { method: "POST", body: JSON.stringify(payload) }),
   journal: () => request<JournalView>("/journal"),
@@ -57,8 +69,9 @@ export const api = {
   executionProposals: () => request<ExecutionProposalsResult>("/execution/proposals", { method: "POST" }),
   executionEvaluate: (intent: ExecutionIntentPayload) =>
     request<ExecutionEvaluation>("/execution/evaluate", { method: "POST", body: JSON.stringify(intent) }),
-  executionReconcile: () => request<ExecutionReconcile>("/execution/reconcile", { method: "POST" }),
-  executionHeartbeat: () => request<ExecutionStatus["scheduler"]>("/execution/heartbeat", { method: "POST" }),
+  executionReconcile: () => request<ExecutionReconcile>("/execution/reconcile", withControl({ method: "POST" })),
+  executionHeartbeat: () =>
+    request<ExecutionStatus["scheduler"]>("/execution/heartbeat", withControl({ method: "POST" })),
   agents: () => request<AgentsView>("/agents"),
   intelligence: () => request<IntelligenceView>("/intelligence"),
   refreshIntelligence: () =>
@@ -124,6 +137,7 @@ export interface Config {
     adapter?: string;
     delivery_enabled?: boolean;
     routing_implemented: boolean;
+    control_token_configured?: boolean;
   };
   universe: string[];
   risk_limits: Record<string, number | string>;
@@ -139,6 +153,7 @@ export interface Health {
     automation_enabled?: boolean;
     adapter?: string;
     delivery_enabled?: boolean;
+    control_token_configured?: boolean;
   };
   moomoo_cli: { logged_in: boolean; error: string | null; raw: Json };
   latest_bar: string | null;
@@ -394,10 +409,13 @@ export interface ExecutionEvaluation {
 export interface ExecutionProposal {
   strategy: string;
   symbol: string;
+  action: string;
   side: string;
   qty: number;
   price: number;
   order_type: string;
+  limit_price?: number | null;
+  reason: string;
   idempotency: string;
   reference: Record<string, unknown>;
 }
@@ -407,6 +425,9 @@ export interface ExecutionProposalsResult {
   status: string;
   reason?: string;
   capital?: number;
+  per_symbol_capital?: number;
+  stale?: string[];
+  warming_up?: string[];
 }
 
 export interface ExecutionReconcile {

@@ -167,6 +167,7 @@ class EnhancedRequest(BaseModel):
 class SignalRunRequest(BaseModel):
     symbols: list[str] = Field(default_factory=lambda: list(settings.universe))
     as_of: datetime | None = None
+    refresh: bool = True
 
 
 class KillSwitchRequest(BaseModel):
@@ -260,6 +261,19 @@ def _engine_intent(request: ExecutionIntentRequest) -> execution.Intent:
     )
 
 
+def require_control_token(x_control_token: str | None = Header(default=None)) -> None:
+    """Operator controls are a write boundary: a shared secret must be configured and presented.
+
+    Fails closed: when CONTROL_TOKEN is unset every protected endpoint answers 503, so a deployment cannot
+    silently expose order-gate or kill-switch mutations to any caller that reaches the API.
+    """
+    expected = settings.control_token
+    if not expected:
+        raise HTTPException(status_code=503, detail="Operator controls are disabled: set CONTROL_TOKEN on the server")
+    if not x_control_token or not secrets.compare_digest(x_control_token, expected):
+        raise HTTPException(status_code=401, detail="Invalid or missing control token")
+
+
 @app.get("/api/health")
 def health() -> dict:
     try:
@@ -282,6 +296,7 @@ def health() -> dict:
             "automation_enabled": settings.automation_enabled,
             "adapter": settings.execution_adapter,
             "delivery_enabled": settings.delivery_enabled,
+            "control_token_configured": bool(settings.control_token),
         },
         "moomoo_cli": {
             "logged_in": str((auth.get("token") or {}).get("status") or "").replace("_", " ").strip().lower() == "logged in",
@@ -312,6 +327,7 @@ def config() -> dict:
             "adapter": settings.execution_adapter,
             "delivery_enabled": settings.delivery_enabled,
             "routing_implemented": False,
+            "control_token_configured": bool(settings.control_token),
             "note": "The gated engine records and evaluates orders; no component posts to a broker while delivery is disabled.",
         },
         "universe": list(settings.universe),
@@ -446,12 +462,12 @@ def strategy_signals(key: str, symbol: str = "SPY", limit: int = 50) -> dict:
 
 @app.post("/api/signals/run")
 def run_signals(request: SignalRunRequest | None = None) -> dict:
-    """Signal-only Strategy A run: reads stored bars, records a signal and a decision. Never routes an order."""
+    """Signal-only Strategy A run: refreshes bars, records fresh signals only. Never routes an order."""
     req = request or SignalRunRequest()
     for symbol in req.symbols:
         if symbol not in settings.universe:
             raise HTTPException(400, f"{symbol} is outside the configured universe")
-    return signal_runner.run_once(now=req.as_of, symbols=list(req.symbols))
+    return signal_runner.run_once(now=req.as_of, symbols=list(req.symbols), refresh=req.refresh)
 
 
 @app.get("/api/backtests")
@@ -651,7 +667,7 @@ def risk_center() -> dict:
     }
 
 
-@app.post("/api/risk/kill-switch")
+@app.post("/api/risk/kill-switch", dependencies=[Depends(require_control_token)])
 def set_kill_switch(request: KillSwitchRequest) -> dict:
     risk.set_kill_switch(request.engaged, request.reason)
     return {"kill_switch": risk.kill_switch_engaged()}
@@ -728,8 +744,7 @@ def execution_proposals() -> dict:
             "status": "unavailable",
             "reason": "No agent-reported account equity yet; proposals need verified cash from the MCP paper account.",
         }
-    proposals = execution.get_engine().proposals(capital=capital)
-    return {"proposals": proposals, "status": "ok", "capital": capital}
+    return execution.get_engine().proposals(capital=capital)
 
 
 @app.post("/api/execution/evaluate")
@@ -738,23 +753,23 @@ def execution_evaluate(request: ExecutionIntentRequest) -> dict:
     return execution.get_engine().evaluate(intent)
 
 
-@app.post("/api/execution/submit")
+@app.post("/api/execution/submit", dependencies=[Depends(require_control_token)])
 def execution_submit(request: ExecutionIntentRequest) -> dict:
     intent = _engine_intent(request)
     return execution.get_engine().submit(intent)
 
 
-@app.post("/api/execution/reconcile")
+@app.post("/api/execution/reconcile", dependencies=[Depends(require_control_token)])
 def execution_reconcile() -> dict:
     return execution.get_engine().reconcile()
 
 
-@app.post("/api/execution/flatten")
+@app.post("/api/execution/flatten", dependencies=[Depends(require_control_token)])
 def execution_flatten() -> dict:
     return execution.get_engine().flatten_eod()
 
 
-@app.post("/api/execution/heartbeat")
+@app.post("/api/execution/heartbeat", dependencies=[Depends(require_control_token)])
 def execution_heartbeat() -> dict:
     execution.heartbeat()
     return execution.scheduler_health()

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,6 +13,18 @@ from app.db import init_db, session
 from app.main import app
 
 TOKEN = "test-agent-token"
+CONTROL = "test-control-token"
+FIXED_NOW = datetime(2026, 11, 17, 11, 0, tzinfo=ZoneInfo("America/New_York"))
+
+
+@pytest.fixture(autouse=True)
+def fixed_trading_clock(monkeypatch):
+    """Evaluation uses a deterministic regular-session clock instead of the wall clock."""
+    monkeypatch.setattr(
+        execution,
+        "_ny_today",
+        lambda now=None: now.astimezone(ZoneInfo("America/New_York")) if now else FIXED_NOW,
+    )
 
 
 @pytest.fixture()
@@ -19,8 +33,8 @@ def client(monkeypatch):
     with session() as conn:
         for table in ("paper_orders", "execution_fills", "execution_positions", "reconciliation_runs", "decisions", "risk_events", "system_state"):
             conn.execute(f"DELETE FROM {table}")
-    monkeypatch.setattr(main_module, "settings", replace(main_module.settings, agent_token=TOKEN))
-    with TestClient(app, headers={"X-Agent-Token": TOKEN}) as c:
+    monkeypatch.setattr(main_module, "settings", replace(main_module.settings, agent_token=TOKEN, control_token=CONTROL))
+    with TestClient(app, headers={"X-Agent-Token": TOKEN, "X-Control-Token": CONTROL}) as c:
         yield c
     with session() as conn:
         for table in ("paper_orders", "execution_fills", "execution_positions", "reconciliation_runs", "decisions", "risk_events", "system_state"):
@@ -47,6 +61,25 @@ def _agent_state(client: TestClient, **overrides) -> dict:
     payload = _account_payload()
     payload.update(overrides)
     return client.post("/api/execution/agent-state", json=payload).json()
+
+
+def _enable_ticket_delivery(monkeypatch) -> None:
+    """Approved tickets are dispatched to the (unreachable) agent; nothing reaches a broker from the API process."""
+    monkeypatch.setattr(
+        execution,
+        "settings",
+        replace(execution.settings, allow_order_submission=True, automation_enabled=True, execution_mode="paper"),
+    )
+
+
+def _seed_bar(symbol: str, close: float) -> None:
+    ts = int(FIXED_NOW.timestamp()) - 300
+    with session() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO bars(symbol, timeframe, ts, open, high, low, close, volume, turnover, source, ingested_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (symbol, "30m", ts, close, close, close, close, 1000, 0, "test-api", FIXED_NOW.isoformat()),
+        )
 
 
 def test_execution_status_is_fail_closed_without_agent_state(client):
@@ -134,13 +167,15 @@ def test_report_unknown_ticket_is_rejected(client):
     assert response.status_code == 404
 
 
-def test_ticket_report_updates_order_and_ledger(client):
+def test_ticket_report_updates_order_and_ledger(client, monkeypatch):
     _agent_state(client)
+    _enable_ticket_delivery(monkeypatch)
+    _seed_bar("QQQ", 500.0)
     created = client.post(
         "/api/execution/submit",
         json={"symbol": "QQQ", "side": "buy", "qty": 2, "price": 500.0, "idempotency": "api-report-1"},
     ).json()
-    assert created["order"]["status"] in {"blocked", "blocked_disabled"}
+    assert created["status"] == "unknown"  # ticket created; the agent has not reported yet
 
     response = client.post(
         "/api/execution/report",
@@ -176,8 +211,10 @@ def test_journal_exposes_paper_orders_separately(client):
     assert "paper" in body["note"].lower()
 
 
-def test_duplicate_report_through_api_does_not_double_count(client):
+def test_duplicate_report_through_api_does_not_double_count(client, monkeypatch):
     _agent_state(client)
+    _enable_ticket_delivery(monkeypatch)
+    _seed_bar("QQQ", 500.0)
     client.post(
         "/api/execution/submit",
         json={"symbol": "QQQ", "side": "buy", "qty": 2, "price": 500.0, "idempotency": "api-report-dup"},
@@ -199,8 +236,10 @@ def test_duplicate_report_through_api_does_not_double_count(client):
     assert len([fill for fill in body["fills"] if fill["idempotency"] == "api-report-dup"]) == 1
 
 
-def test_report_endpoint_rejects_invalid_status_and_overfill(client):
+def test_report_endpoint_rejects_invalid_status_and_overfill(client, monkeypatch):
     _agent_state(client)
+    _enable_ticket_delivery(monkeypatch)
+    _seed_bar("QQQ", 500.0)
     client.post(
         "/api/execution/submit",
         json={"symbol": "QQQ", "side": "buy", "qty": 2, "price": 500.0, "idempotency": "api-report-bad"},
@@ -209,4 +248,22 @@ def test_report_endpoint_rejects_invalid_status_and_overfill(client):
     assert client.post("/api/execution/report", json=bad_status).status_code == 422
     overfill = {"idempotency": "api-report-bad", "status": "filled", "filled_qty": 3, "avg_price": 500.0}
     assert client.post("/api/execution/report", json=overfill).status_code == 422
+    assert [row for row in client.get("/api/execution").json()["positions"] if row["symbol"] == "QQQ"] == []
+
+
+def test_report_for_an_undispatched_ticket_is_rejected(client):
+    _agent_state(client)
+    _seed_bar("QQQ", 500.0)
+    created = client.post(
+        "/api/execution/submit",
+        json={"symbol": "QQQ", "side": "buy", "qty": 2, "price": 500.0, "idempotency": "api-report-undispatched"},
+    ).json()
+    assert created["status"] == "blocked_disabled"  # delivery off: no ticket was dispatched
+
+    response = client.post(
+        "/api/execution/report",
+        json={"idempotency": "api-report-undispatched", "status": "filled", "filled_qty": 2, "avg_price": 500.0},
+    )
+    assert response.status_code == 422
+    assert "not reportable" in response.json()["detail"]
     assert [row for row in client.get("/api/execution").json()["positions"] if row["symbol"] == "QQQ"] == []

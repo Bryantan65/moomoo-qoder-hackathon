@@ -71,6 +71,29 @@ The system never calls the moomoo API to place an order. `McpTicketBroker.submit
 enabled the engine emits a ticket payload that a separate, user-supervised execution agent must carry out via the
 `sim_trade_*` tools and report back. A ticket is a request, not a submission.
 
+## Authorization boundaries
+
+Two shared-secret boundaries, both compared with `secrets.compare_digest` and both fail-closed when unset:
+
+| Boundary | Header / env | Covers | On missing config |
+| --- | --- | --- | --- |
+| Agent facts | `X-Agent-Token` / `EXECUTION_AGENT_TOKEN` | `POST /api/execution/agent-state`, `/api/execution/report` | 503 |
+| Operator controls | `X-Control-Token` / `CONTROL_TOKEN` | `POST /api/execution/submit`, `/reconcile`, `/flatten`, `/heartbeat`, `/api/risk/kill-switch` | 503 |
+
+- Unset configuration fails closed: a deployment cannot silently expose the order gate or kill switch to anyone who
+  reaches the API. A missing or wrong token is 401.
+- `/api/execution/evaluate` stays unauthenticated on purpose: it records an intent and an evaluation, performs no
+  delivery, and is the dashboard's read-only simulator.
+- The dashboard keeps the operator token in `sessionStorage` only and sends it from the top-bar control chip; it is
+  never embedded in the bundle or written to logs.
+
+## Fill-report safety
+
+Only tickets that were legitimately approved and dispatched accept a broker report. `record_report` rejects any ticket
+outside `REPORTABLE_STATUSES` (`pending`, `unknown`, `submitted`, `partially_filled`, `filled`) with a `ValueError`, so a
+report naming a `blocked`, `blocked_disabled`, `failed` or `rejected` ticket changes nothing — no ledger movement and no
+fill row. Cumulative reports are delta-applied and capped at the ticket quantity; a fill never exceeds the order.
+
 ## End-of-day and reconciliation
 
 - Backtests flatten at each session's last bar. Simulated results never carry a position overnight.

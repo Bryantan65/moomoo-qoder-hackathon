@@ -142,6 +142,29 @@ Source: <https://www.moomoo.com/us/support/topic4_66> (fetched 2026-11-17).
   impact. This is a research assumption, not a broker fee; it is stated in every run's diagnostics.
 - **Assumption A3:** short borrow is free unless moomoo reports otherwise. Borrow fees are not modelled. Question Q3.
 
+### Event fee schedule (reviewed 2026-11-17)
+
+- The public Qoder challenge announcement (moomoo community post, 13 Nov 2026) confirms the US$100,000 paper balance but publishes **no
+  fee table**; it states only "T&Cs apply" and defers details to the kickoff workshop. The Qoder event T&C itself is not publicly readable.
+- The closest evidenced paper-account schedule is the **moomoo SG "US Stock Paper Trading Master Challenge"** rules — section 6.9, "Fees:
+  a. Stocks": Commission **USD 0**; Platform fee **USD 0.99 per order**; Transaction activity fee **USD 0.000166 per share, capped at USD
+  8.30 (sell orders only)**. The same rules state "any fees deducted are purely virtual and involve no real expenses" and that trading is
+  limited to US stocks/ETFs/options.
+  Source: <https://www.moomoo.com/sg/support/topic5_1173> (fetched 2026-11-17).
+- That schedule is implemented as `moomoo_paper_competition_2026_11` in `backend/app/costs.py` and is selectable per run with
+  `params.cost_model`. The retail schedule remains the default until the participant T&C is confirmed to match (question Q7). Every run
+  stores the model it used, so no two fee bases are ever mixed in one comparison.
+- **Sensitivity re-run 2026-11-17** on the current bar cache, in an isolated database copy (no runs were added to the main database):
+
+  | Model | SPY | QQQ | IWM | Equal-capital portfolio | Portfolio fees | Portfolio Sharpe |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | `moomoo_us_retail_2026_10` | +0.95% | +8.25% | +7.86% | +5.62% | $514 | 0.88 |
+  | `moomoo_paper_competition_2026_11` | +0.97% | +8.28% | +7.90% | +4.68% | $1,467 | 0.74 |
+
+  Single-symbol results barely move: at a ~$40–50k position a flat $0.99/order is close to the ad-valorem SEC fee. The portfolio gives up
+  0.94 pp because capital is split three ways, so each fill pays the flat fee on a smaller notional. Strategy conclusions are unchanged.
+  The earlier 2026-10 matrix in this section was produced on a shorter bar cache; both sets are labelled with the model and cache they used.
+
 ## 6. Strategies
 
 ### Strategy A — ETF Noise-Band Momentum (production candidate)
@@ -201,6 +224,7 @@ Source: <https://www.moomoo.com/us/support/topic4_66> (fetched 2026-11-17).
 | Q4 | Is the concentration cap per symbol per account, and does it include the short leg gross? | Implemented as per-symbol account weight. |
 | Q5 | Do paper positions auto-liquidate at the close, or can they carry overnight? | Our policy is flat at the close; the platform's behaviour is unverified. |
 | Q6 | Starting equity, ranking metric, and whether drawdown/halt rules are part of eligibility. | Submission reporting. |
+| Q7 | Which fee schedule does the competition paper account charge — the $0.99/order platform fee published for moomoo's US paper competitions, or the retail SEC-fee schedule? | Decides which cost model is authoritative for reported net performance. |
 
 ## 9. Change control
 
