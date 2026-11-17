@@ -976,3 +976,48 @@ MCP `sim_trade_*` tools. Branch `auto-execution`; all permissions remain off. De
    `X-Agent-Token` there. Verified: old password 401; owner 200; agent 401 on `/`, `/api/health` and the kill switch;
    agent reaches FastAPI on `/api/execution/report` (503 while no agent token is set); DCTA 200, Caddy PID unchanged.
    Qoder Cloud probe before rotation: `/healthz` 200, authenticated `/api/execution/tickets` 404 (route not deployed).
+
+## Session 23 — Paper Execution Agent, dry-run only (2026-11-18)
+
+Scope: the Qoder side of PR #5. No server change, no order, no schedule. Branch `qoder-execution-agent` off
+`auto-execution`. Design and measurements: `docs/execution-agent.md`.
+
+1. **Agent.** `agent_00vrpgifuhi4gd5os2ff` taken from v1 to v4. v4 adds the one-run protocol as its system prompt and
+   extends the moomoo toolset deny list to `trading_order_*`, `trading_margin_ratio` and the crypto order tools, next
+   to the existing `sim_trade_*` denies. The deny list must sit in the `mcp_toolset`; placing tool names under
+   `agent_toolset` is rejected by the provider with HTTP 400 and no detail.
+2. **Dry-run switch.** `EXECUTION_DRY_RUN` unset, empty, `1` or anything but exactly `0`/`false`/`off` keeps the run in
+   dry-run. Dry-run never calls an order tool and never claims a ticket, because a claim moves it to `dispatching` and a
+   lapsed lease is `unknown` exposure. It reads `GET /api/execution/tickets` and records `would_place` instead. Every
+   run ends with `dry_run` and `orders_placed: 0` in its JSON output.
+3. **Reachability (PR #5 point 5).** Local probes, no credentials: `/healthz` `200` in 32 ms; `/api/execution/tickets`
+   `401` in 34 ms with the Caddy Basic challenge; `/api/health` `401` in 29 ms. Cloud probe once the owner added the vault
+   pair (session `sess_00vsltmnkp0qp0jt9w0h`, 2026-11-17 18:40 UTC, agent v4 dry-run, one run, 0.18 credits):
+   `/healthz` no auth `200` in 57 ms; `/healthz` with basic auth `200` in 52 ms; `/api/execution/tickets` with basic
+   auth plus `X-Agent-Token: test` `404` in 58 ms with body `{"detail":"Not Found"}`; all three curl exit 0, empty
+   stderr. The `404` carries FastAPI's JSON error shape, so the authenticated call passed Caddy and reached FastAPI —
+   pass-through is proven. It is not the expected `503`: the deployed branch (`origin/main`) registers `agent-state`
+   and `report` only; `/api/execution/tickets` exists only on `auto-execution`. The `503` in PR #5 point 5 needs that
+   branch deployed with `EXECUTION_AGENT_TOKEN` unset.
+4. **Credits.** Three manual dry runs, agent v4, fast model, vault attached, `EXECUTION_DRY_RUN=1`: 0.62 credits
+   (credential check only, early exit, 3.1 s), 11.64 and 10.27 (presence check plus six MCP reads, 22.3 s and 18.6 s).
+   Mean 7.51; full-scope mean 10.96. MCP reads worked from the cloud and returned the competition account flat at
+   equity $99,997.174 with short capacity SPY 227, QQQ 253, IWM 616. The runs skipped the desk POSTs, so 10.96 is a
+   floor.
+5. **Projection.** Remaining competition trading days from 2026-11-18: 18, 19, 20, 23, 24, 25 and 27 November (13:00 ET
+   early close; 26 November Thanksgiving, 28 November a Saturday) — 7 days. At 15 runs/day and 10.96 credits/run that is
+   about 164 credits/day, 1,151 for the window (range 1,078–1,222). This is roughly ten times a Market Intelligence run
+   (1.11) because of the long system prompt and six MCP results in context. No schedule was created; a paid schedule
+   needs the owner's written approval.
+6. **Remaining blockers.** (a) `auto-execution` must be deployed before the `503` is observable; nothing else about the
+   reachability path is now missing. (b) Egress was expected to fail on the environment's empty `allowed_hosts`; it does
+   not, and the environment API has no networking field anyway. (c) Credential handling: the console's Add dialog offers
+   only Static Bearer and MCP OAuth, so credentials are created through
+   `POST /api/v1/cloud/vaults/{vault_id}/credentials` with an `environment_variable` auth object. Creating a session
+   returns the injected pair in cleartext in the session record's `environment_variables`, so the vault now holds a
+   dedicated `qoder-agent` user that Caddy admits only on `/api/execution/*`, and the operator password was rotated; scope
+   is the mitigation for the session-record exposure, not secrecy. A post-rotation probe (session
+   `sess_00vsmx89rg2kgwue5kq4`, 0.17 credits) confirmed `qoder-agent`: `/healthz` `200` in 70 ms, `/api/execution/tickets`
+   `404` in 62 ms (auth passed), `/api/health` and `/` `401` (scoped out).
+7. **No code touched.** Docs only; the 221 backend tests and `tsc -b` from Session 22 are unchanged. No order tool was
+   called in any run, and account `5825020` was not read.
