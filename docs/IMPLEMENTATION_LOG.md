@@ -1045,3 +1045,24 @@ Scope: the Qoder side of PR #5. No server change, no order, no schedule. Branch 
    `latest_snapshot`); proposals, `latest_quote` and claim-time re-evaluation all use it with the cycle's clock. A
    regression test feeds a below-band placeholder and asserts the proposal comes from the last completed bar; it fails
    on the previous code. 231 passed.
+
+## Session 25 — First automated Strategy A round trip (2026-11-17 ET)
+
+Recorded from the VPS database and API log. Paper account 5829922; nothing was entered by hand.
+
+1. **Qoder schedule live.** Four Qoder Cloud deployments (`dep_00vsoskb46hvkwcqj5kz`, `dep_00vsp45l6jchsxk0e6zq`,
+   `dep_00vsp4e5zzcao7kcv0il`, `dep_00vsp4moqiakg7gco669`), dry-run off; first fire 14:33 ET.
+2. **14:18 manual run:** SPY/QQQ short tickets from the 14:00 bar were **blocked by `risk.py data_freshness`** (bar 1,138 s
+   old, limit 900 s). This is correct fail-closed behaviour; the limit was not changed.
+3. **14:33 scheduled run:** agent-state 422 and no retry, so the cycle answered 409 (stale state) and nothing traded.
+   Rejections are now logged by field and message (PR #12). The 15:03 run posted state without error.
+4. **15:03 run, 15:00 bar:** all three below the lower band. Tickets → claim → MCP `sim_trade` → report, no human step:
+   SPY short 12 @ 729.077 (3327616), IWM short 34 @ 268.56 (3327618), QQQ short 14 (3327617; reported `submitted`, then
+   resolved to filled @ 651.648 by reconciliation from the 15:33 order history, booked once). Gross ≈ 27% of equity.
+5. **Flatten:** the 15:40 window opened; at the 15:42 run the cycle created `eod-2026-11-17-{SPY,QQQ,IWM}-s0`, the agent
+   claimed all three, and they filled: SPY @ 730.995, QQQ @ 654.56, IWM @ 269.21. **Ledger flat at 15:43 ET.**
+6. **Result:** gross −85.88 (SPY −23.02, QQQ −40.77, IWM −22.10), plus about 6 in commissions (to be confirmed from the
+   broker cash ledger); about −0.09% of equity. Competition performance; not a backtest.
+7. **Open items:** live agent runs cost about 30 credits (Qoder report) against the approved ~165 credits/day budget, a
+   cadence decision for the owner; cron day-of-month/day-of-week semantics may fire on weekends and 11-26, and nothing
+   stops the deployments after 2026-11-27; agent-state 422s need Qoder to fix the payload or retry once.
