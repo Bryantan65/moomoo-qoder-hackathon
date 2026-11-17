@@ -125,6 +125,15 @@ At that rate the full grid costs:
 5. The pull step is independent: it ingests whichever sessions the cloud has produced and is idempotent per platform
    event time.
 
+## One-off live validation (approved 2026-11-17)
+
+At 23:06 SGT (10:06 ET, after the first completed 30-minute bar) a one-shot local automation
+`e2afa339-d397-4a3f-8d0c-64bc0ba6f58e` (delete-after-run) creates exactly one MIA session on fresh SPY/QQQ/IWM bars,
+waits for completion, pulls the newest `agent.message`, POSTs it to the loopback ingest endpoint twice (once to record,
+once to prove `duplicate`), and writes `data/tonight-cloud-2026-11-17.json` with the session id, platform event time,
+credits and both responses. Approved cost: the measured 17.51-credit profile plus one local agent conversation. No
+orders and no account calls.
+
 ## Local pull automation — paused
 
 Task `59b4a954-8e0d-4a0d-a7ef-ae43817f2121` ("Cloud intelligence pull (MIA)"), cron `6,36 10-16 * * 1-5`

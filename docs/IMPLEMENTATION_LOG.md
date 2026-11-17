@@ -728,3 +728,7 @@ approval, CLI re-login, order authorization).
    exactly. No schedule was created; the plan is surfaced by `GET /api/agents` as `prepared_disabled`.
 6. **Tests and checks.** `python -m pytest tests -q` → **166 passed**; `npx tsc -b` clean; Agent Operations verified in
    the browser (prepared/disabled state, 85 runs, 17.51 credits/run, paused automation). No orders, no account calls.
+7. **Approved one-off run.** The user authorized the 2026-11-17 23:06 SGT validation run (~17.51-credit profile) and the
+   push of `84f46cb`. A one-shot local automation `e2afa339-d397-4a3f-8d0c-64bc0ba6f58e` (delete-after-run) creates one
+   MIA session on fresh bars, pulls its `agent.message`, ingests it twice (record + duplicate check) and writes
+   `data/tonight-cloud-2026-11-17.json`. No orders, no account calls, no new recurring tasks.
