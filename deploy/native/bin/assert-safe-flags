@@ -1,20 +1,56 @@
 #!/bin/sh
-# Refuses to start any trading-desk unit unless every order/automation flag is off.
-# Fails closed: a missing or unparsable config also refuses.
+# Start guard for every trading-desk unit. Fails closed: anything missing or unparsable refuses.
+#
+# SAFE MODE (default): no go-live approval file. Orders and automation must be off, the agent token empty.
+# GO-LIVE MODE: /etc/trading-desk/go-live.approved exists, is a regular file owned by root and not writable by
+#   anyone else. Paper delivery through MCP tickets is then allowed, but only on account 5829922, adapter
+#   mcp_ticket, mode paper, starter budgets <= 10% per symbol / 30% gross, and a strong agent token.
+#   `live` mode is never allowed. Remove the file (and restore the flags) to return to SAFE MODE.
 set -eu
 CONFIG=/opt/trading-desk/app/config/trading.json
+APPROVAL=${GO_LIVE_APPROVAL_FILE:-/etc/trading-desk/go-live.approved}
 fail() { echo "REFUSING TO START: $*" >&2; exit 1; }
 
-case "${MOOMOO_ALLOW_ORDERS:-false}" in false|0|no|"") ;; *) fail "MOOMOO_ALLOW_ORDERS=${MOOMOO_ALLOW_ORDERS}";; esac
-case "${EXECUTION_AUTOMATION:-false}" in false|0|no|"") ;; *) fail "EXECUTION_AUTOMATION=${EXECUTION_AUTOMATION}";; esac
-[ -z "${EXECUTION_AGENT_TOKEN:-}" ] || fail "EXECUTION_AGENT_TOKEN is set (agent reporting must stay disabled)"
 [ "${MOOMOO_ACCOUNT_ID:-}" = "5829922" ] || fail "MOOMOO_ACCOUNT_ID must be the competition paper account"
 
-/opt/trading-desk/venv/bin/python - "$CONFIG" <<'PY' || fail "config/trading.json enables orders or automation"
+if [ ! -e "$APPROVAL" ]; then
+  case "${MOOMOO_ALLOW_ORDERS:-false}" in false|0|no|"") ;; *) fail "MOOMOO_ALLOW_ORDERS=${MOOMOO_ALLOW_ORDERS} without go-live approval";; esac
+  case "${EXECUTION_AUTOMATION:-false}" in false|0|no|"") ;; *) fail "EXECUTION_AUTOMATION=${EXECUTION_AUTOMATION} without go-live approval";; esac
+  [ -z "${EXECUTION_AGENT_TOKEN:-}" ] || fail "EXECUTION_AGENT_TOKEN is set without go-live approval"
+  /opt/trading-desk/venv/bin/python - "$CONFIG" <<'PY' || fail "config/trading.json enables orders or automation without go-live approval"
 import json, sys
 e = json.load(open(sys.argv[1]))["execution"]
 ok = (e.get("allow_order_submission") is False and e.get("automation_enabled") is False
       and e.get("mode") == "dry_run" and e.get("require_human_approval") is True)
 sys.exit(0 if ok else 1)
 PY
-echo "safe flags verified: orders off, automation off, dry_run, account 5829922"
+  echo "safe flags verified: orders off, automation off, dry_run, account 5829922"
+  exit 0
+fi
+
+# ---- GO-LIVE MODE
+[ -f "$APPROVAL" ] || fail "$APPROVAL is not a regular file"
+owner=$(stat -c %u "$APPROVAL"); perms=$(stat -c %a "$APPROVAL")
+[ "$owner" = "0" ] || fail "$APPROVAL must be owned by root"
+case "$perms" in *[2367]?|*?[2367]) fail "$APPROVAL must not be writable by group or others (mode $perms)";; esac
+token="${EXECUTION_AGENT_TOKEN:-}"
+[ "${#token}" -ge 32 ] || fail "go-live requires an EXECUTION_AGENT_TOKEN of at least 32 characters"
+
+/opt/trading-desk/venv/bin/python - "$CONFIG" <<'PY' || fail "config/trading.json is not a permitted go-live configuration"
+import json, sys
+e = json.load(open(sys.argv[1]))["execution"]
+limits = e.get("limits") or {}
+problems = []
+if e.get("mode") != "paper": problems.append(f"mode={e.get('mode')!r} (only 'paper')")
+if e.get("adapter", "mcp_ticket") != "mcp_ticket": problems.append(f"adapter={e.get('adapter')!r} (only 'mcp_ticket')")
+if e.get("allow_order_submission") is not True: problems.append("allow_order_submission must be true")
+try:
+    if float(limits["symbol_budget"]) > 0.10: problems.append(f"symbol_budget {limits['symbol_budget']} > 0.10")
+    if float(limits["gross_budget"]) > 0.30: problems.append(f"gross_budget {limits['gross_budget']} > 0.30")
+except (KeyError, TypeError, ValueError):
+    problems.append("limits.symbol_budget and limits.gross_budget are required")
+for p in problems: print("  " + p, file=sys.stderr)
+sys.exit(1 if problems else 0)
+PY
+supervised=$(/opt/trading-desk/venv/bin/python -c 'import json,sys; e=json.load(open(sys.argv[1]))["execution"]; print("supervised" if e.get("require_human_approval", True) else "automatic")' "$CONFIG")
+echo "GO-LIVE flags verified: paper via MCP tickets, account 5829922, budgets <=10%/30%, ${supervised} ($(head -c 120 "$APPROVAL" | tr '\n' ' '))"

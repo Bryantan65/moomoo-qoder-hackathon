@@ -19,6 +19,12 @@ Last reviewed: 2026-11-17.
 | Agent-reported state | Requires `EXECUTION_AGENT_TOKEN`; 503 when unset | Confirmed | `backend/app/main.py::require_agent_token`; `test_execution_api.py` |
 | OAuth scopes | Market Data / Watchlists only | Confirmed restriction | Workshop deck rule; no scope expansion requested |
 
+**Owner direction, 2026-11-18 SGT (via Claude Code, answers recorded verbatim):** autonomy "Fully automatic";
+size "Starter: 10%/sym, 30% total"; shorts "Allow shorts". Follow-up instruction: "Implement on a separate branch and
+open a PR. Keep all trading permissions disabled until we complete a supervised end-to-end Strategy A test and give
+separate go-live approval." Status: **implemented on branch `auto-execution`, all permissions still disabled.** The
+OAuth-scope rule above is unchanged; orders go only through the Qoder MCP `sim_trade_*` path (docs/auto-execution.md).
+
 **Standing user authorization (verbatim):** "You may implement and test the paper execution system with mocks. You may
 NOT submit paper orders, enable autonomous execution, request broader OAuth permissions, or execute any real-money
 trades without my separate approval."

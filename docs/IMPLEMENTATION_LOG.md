@@ -926,3 +926,47 @@ Caddy 2.6.2. No Docker. The co-hosted DCTA Caddy site and other services were no
 7. **Signal timer gated on an observed refresh.** A one-shot watcher triggers `auth status` after the first token expiry
    (18:56:16 UTC) and enables `trading-desk-signal.timer` only if `expires_at` moved forward and `token.json` was rewritten;
    otherwise it leaves the timer off and logs a critical event. The deployed units and scripts are committed in `deploy/native/`.
+
+## Session 22 — MCP ticket execution path, implemented and disabled (2026-11-18 SGT)
+
+Owner direction recorded in DECISIONS.md: fully automatic Strategy A paper trading, 10% per symbol / 30% gross,
+shorts allowed, behind a supervised end-to-end test and a separate go-live approval. The workshop OAuth rule is
+unchanged: an earlier suggestion to grant the VPS CLI trade scope was withdrawn, so orders go only through the Qoder
+MCP `sim_trade_*` tools. Branch `auto-execution`; all permissions remain off. Design: `docs/auto-execution.md`.
+
+1. **Ticket lifecycle.** With the ticket adapter, an approved order is stored, not sent: `awaiting_approval` (human
+   approval on) or `approved_pending_dispatch`, with a 10-minute TTL. `claim_tickets` re-evaluates each ticket and
+   moves it to `dispatching` with a conditional UPDATE and a 4-minute lease (exits first). A lapsed lease becomes
+   `unknown`, still counted as exposure and never re-sent. Reconciliation resolves it from agent-reported order
+   history by ticket id, or marks it `not_submitted` only when that history provably covers the claim. Reports are
+   accepted only for claimed tickets.
+2. **Exposure incl. pending.** Symbol and gross budgets use the worst case over broker positions plus every unfilled
+   open ticket; one open ticket per symbol; exposure-reducing orders are exempt. Starter budgets live in
+   `config/trading.json → execution.limits` (tighten-only). Proposal sizing = start-of-day equity × budget × N × 0.95,
+   so entries fit the cap. Before this, an equal 1/3 split would have been refused by a 10% budget every time.
+3. **Close handling.** The flatten window is `rth_close − 20 min` from the session calendar (15:40, or 12:40 on early
+   closes; an earlier draft's "13:55" was wrong and is not used). Entries are refused inside it, queued entries are
+   withdrawn, and exits get one key per 5-minute slot. `risk.py eod_window` now also blocks short entries (it only
+   blocked buys). The new `app.flatten_watch` timer queues exits independently of the signal timer and alerts from
+   10 minutes before the close while positions remain or state is stale.
+4. **Agent endpoints.** `POST /api/execution/cycle`, `POST /api/execution/tickets/claim`, `GET /api/execution/tickets`
+   (agent token); `POST /api/execution/tickets/{id}/approve` (control token); `agent-state` accepts `orders` +
+   `orders_since`. Stale agent state (more than 180 s old) returns 409 and creates or releases nothing.
+5. **Start guard.** `deploy/native/bin/assert-safe-flags` is unchanged in safe mode. Go-live mode requires a root-owned,
+   non-writable `/etc/trading-desk/go-live.approved`, `mode=paper`, adapter `mcp_ticket`, account 5829922, budgets of
+   at most 10%/30% and a ≥32-character agent token. `live` mode is always refused. Exercised against 8 configurations
+   (3 pass/refuse cases in safe mode, 5 in go-live).
+6. **Rollback.** `desk-halt` engages the kill switch: entries are refused and withdrawn at claim, exits and the flatten
+   keep working. Delivery is disabled only once flat (docs/auto-execution.md).
+7. **Tests.** `tests/test_auto_execution.py`, 27 tests: calendar window incl. early close and holiday, short EOD block,
+   10%/30% with pending tickets, tighten-only config, exit exemption, sizing from start-of-day equity, supervised
+   approval, 4-thread concurrent claim (each ticket claimed once), duplicate submit, stale state (409), agent
+   unavailable (TTL expiry), agent crash (lease → unknown, still exposure), history-proved `not_submitted`, matched
+   unknown fill booked once, partial fill remainder, rejected exit retried on the next slot, in-flight deferral,
+   stale-state flatten, missing short capacity, kill-switch rollback, report on an unclaimed ticket, flatten watchdog
+   (idle / queue then escalate / stale on an early close). Four existing tests adapted: three to the new lifecycle
+   (approve + claim before a report; flatten keys gain a slot suffix) and the concurrent-budget test now sizes from
+   the configured budget (60% of it per order: one fits, two breach). No assertion was relaxed. 221 passed;
+   `tsc -b` clean.
+8. **Not done here (Qoder):** confirming Qoder Cloud can reach the authenticated VPS API, building the Paper Execution
+   Agent, measuring credits per run, and the owner's budget approval for a schedule.

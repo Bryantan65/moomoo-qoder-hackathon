@@ -252,7 +252,8 @@ def evaluate(order: OrderIntent | None, portfolio: Portfolio, market: MarketCont
         else:
             in_eod = now.strftime("%H:%M") >= LIMITS["eod_liquidation_time"] and now.weekday() < 5
             window = f"from {LIMITS['eod_liquidation_time']} ET"
-        is_entry = order is not None and order.side == "buy" and not reduces_exposure
+        # Any exposure-increasing order is an entry: a sell that opens or grows a short is blocked like a buy.
+        is_entry = order is not None and not reduces_exposure
         check(
             "eod_window",
             not (in_eod and is_entry),
