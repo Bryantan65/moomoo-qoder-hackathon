@@ -10,6 +10,7 @@ schedule (or any recurring paid run) requires explicit user approval — see `DE
 | Forward schedules | none (`list_forward_schedules` → empty) |
 | Forward templates | none |
 | Forward environments | none |
+| Cloud environments | 1 — `moomoo-challenge-cloud` (`env_00vobm0gl883md6x7prg`, created 2026-11-16): networking `limited`, `allowed_hosts: []`, `allow_mcp_servers: false`, `allow_package_managers: false`, no packages configured |
 | Agents | 1 — `Market Research Agent` (`agent_00vobltbb75s0ery4rsm`, v2): moomoo MCP read-only, every order/account tool `always_deny` |
 | Vaults | not inspected for this document; a repo token must live in a Vault, never in a template field |
 | Cloud runs | none recorded |
@@ -67,7 +68,10 @@ stale: SPY, QQQ, IWM` (last bars 2026-11-16 16:00 ET — correct for premarket).
 Open preconditions before creation:
 
 1. User approval for a cloud schedule (any paid run).
-2. A cloud Environment with Python 3.12 + `requirements.txt` (pip list) and the repository mounted.
+2. A cloud environment that can actually run the job. The existing `moomoo-challenge-cloud` environment has package
+   managers and all network hosts disabled, so it cannot `pip install -r requirements.txt` and cannot reach anything.
+   Either reconfigure its networking/packages or create a purpose-built environment with Python 3.12 and the
+   repository mounted; both are separate, reviewable changes.
 3. An identity and a Vault holding the repository token — never placed in a template field.
 4. Confirmation that the cloud filesystem persists `data/trading.db` between runs, or that the run posts its result to
    the local API instead. If neither holds, the cloud run can compute but not persist — that must be stated, not papered

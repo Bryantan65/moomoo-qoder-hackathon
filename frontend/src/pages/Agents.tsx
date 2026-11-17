@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type AgentsView } from "../api";
 import { Badge, Card, Empty, Notice, Row } from "../components";
-import { tsDate } from "../format";
 
 const STATE_TONE: Record<string, "green" | "red" | "amber" | "blue" | "gray"> = {
   cloud_verified_read_only: "green",
@@ -71,7 +70,8 @@ export default function Agents() {
         </Card>
 
         <Card title="Scheduling">
-          <Row label="Cloud cron minimum" value={`${data?.scheduling.cloud_min_cron_minutes ?? 60} min`} />
+          <Row label="Cloud trigger" value={<span className="small">{String(data?.scheduling.cloud_trigger ?? "5-field cron + timezone")}</span>} />
+          <Row label="Overlap policy" value={<span className="small">{String(data?.scheduling.concurrency ?? "max_concurrent_runs=1")}</span>} />
           <Row label="Local cron minimum" value={`${data?.scheduling.local_qoder_cron_min_seconds ?? 60} s`} />
           <p className="small muted" style={{ lineHeight: 1.65 }}>{String(data?.scheduling.note ?? "")}</p>
           <Notice tone="warn">
@@ -80,7 +80,7 @@ export default function Agents() {
         </Card>
       </div>
 
-      <Card title="Recorded agent runs" action={<span className="sub">imported from Qoder Cloud Agent sessions</span>}>
+      <Card title="Recorded agent runs" action={<span className="sub">cloud sessions and local signal passes</span>}>
         {data?.runs.length ? (
           <div className="table-wrap">
             <table>
@@ -117,7 +117,8 @@ export default function Agents() {
           <Empty title="No agent runs recorded">Runs appear here when cloud sessions are executed and imported.</Empty>
         )}
         <p className="mono small muted" style={{ marginBottom: 0 }}>
-          Session timestamps were imported from Qoder Cloud Agent metadata with date-level precision; {data?.runs[0] ? tsDate(data.runs[0].started_at) : "—"} is the recorded date.
+          Cloud-imported runs carry session metadata at date-level precision. Local signal passes (`signal-runner`) are fully
+          timestamped and never place orders.
         </p>
       </Card>
 

@@ -26,6 +26,7 @@ Moomoo × Qoder AI Trading Agent Challenge (17–28 Nov 2026).
 | Cloud agents | Read-only vault session verified earlier; no recurring deployment | Agent Operations page |
 | Signal-only scheduled job | Implemented, verified locally (idempotent); schedule not created | `backend/app/signal_runner.py`, `test_signal_runner.py`, `docs/cloud-schedule.md` |
 | Decisions / rule source of truth | Written | `DECISIONS.md` |
+| Submission readiness report | Written (status, blockers, open questions, evidence) | `docs/submission-readiness.md` |
 
 **Real results snapshot** (no leverage, moomoo retail fees + $0.001/share slippage assumption, buy & hold fee-free over
 the same window): QQQ long_short +5.97% (Sharpe 0.71) leads Strategy A; the equal-capital portfolio returns **+4.26%**
@@ -139,7 +140,8 @@ curl -X POST http://127.0.0.1:8000/api/data/import
 - Fees: the backtester applies the evidenced moomoo schedule ($0 commission, SEC fee on sells) plus a labelled slippage
   assumption; whether paper fills are charged is unconfirmed (organizer question Q2).
 - Cloud cadence: the observed 60-minute minimum claim is **not** a Qoder limit — the CLI scheduled-task reference documents
-  5-field cron with no minimum. No schedule has been created; a signal-only run needs approval first.
+  5-field cron with no minimum. No schedule has been created; a signal-only run needs approval first, and the existing
+  cloud environment has networking and package managers disabled (see `docs/submission-readiness.md` §4).
 - Extended-hours behaviour of the paper API itself (order types accepted, forced liquidation) is modelled from the NYSE
   calendar and needs organizer confirmation (Q1/Q5).
 

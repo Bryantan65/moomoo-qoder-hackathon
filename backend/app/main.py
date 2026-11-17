@@ -850,16 +850,20 @@ def agents() -> dict:
         "runs": [dict(r) for r in runs],
         "deployments": json.loads(deployments["value"]) if deployments else [],
         "connections": {
-            "moomoo_mcp": "configured in Qoder Desktop",
+            "moomoo_mcp": "configured in Qoder Desktop (read-only use)",
             "qca_vault": "vault_00voc9wsk8uf5ol42nt9",
             "agent_id": "agent_00vobltbb75s0ery4rsm",
-            "environment_id": "env_00vobm0gl883md6x7prg",
+            "environment_id": "env_00vobm0gl883md6x7prg (networking limited: no allowed hosts, MCP and package managers disabled)",
             "credential_location": "server-side only",
         },
         "scheduling": {
-            "cloud_min_cron_minutes": 60,
+            "cloud_trigger": "5-field cron + IANA timezone; no documented minimum cadence",
+            "concurrency": "max_concurrent_runs=1; an overlapping trigger is recorded as skipped",
             "local_qoder_cron_min_seconds": 60,
-            "note": "No recurring deployment is active. Strategy A's 30-minute cadence cannot be met by cloud cron alone.",
+            "note": (
+                "No schedule exists. Strategy A's 30-minute cadence is expressed as a cron grid with "
+                "max_concurrent_runs=1. The prepared schedule is documented in docs/cloud-schedule.md and needs approval."
+            ),
         },
     }
 

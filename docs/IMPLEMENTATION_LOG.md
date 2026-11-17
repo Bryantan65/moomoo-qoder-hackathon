@@ -541,3 +541,28 @@ skipped, stale bars flagged, lock prevents overlap, missing bars fail without fa
 ### Tests — 114 passed
 
 `python -m pytest tests -q` → **114 passed**. No order submitted; delivery remains disabled; no cloud schedule created.
+
+## Session 11 — Honest automation status + submission readiness
+
+### Fixed stale claims
+
+- `/api/agents` no longer reports a "cloud cron minimum 60 minutes" or that 30-minute cadence is impossible. It now states
+  the verified trigger model (5-field cron + IANA timezone, no documented minimum), the overlap policy
+  (`max_concurrent_runs=1`, overlapping triggers recorded `skipped`) and links the prepared schedule.
+- The environment claim was corrected after read-only QCA calls: `moomoo-challenge-cloud`
+  (`env_00vobm0gl883md6x7prg`) exists but has networking `limited` (`allowed_hosts: []`, MCP and package managers
+  disabled), so it cannot install requirements or reach the network. No forward environment, template or schedule exists.
+- `DECISIONS.md` §6/§7 updated: Strategy C has no shadow execution path (it was overstated); the restricted environment
+  is listed as a precondition, not a capability.
+- Agents page: scheduling card, environment row and run footnote now match the API; run sources distinguish cloud imports
+  from local `signal-runner` passes. Browser-verified.
+
+### Readiness
+
+- `docs/submission-readiness.md`: implemented/verified table, test results, cloud status, MCP bridge status, practice-account
+  options (read-only `sim_trade_account_list`: only `5825020`, forbidden by default, or the competition account after the
+  start), blockers and the five decisions that need the user or organizers.
+
+### Tests — 114 passed
+
+No code path to an order was added or executed; delivery remains disabled.
