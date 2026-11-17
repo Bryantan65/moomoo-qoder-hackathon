@@ -213,3 +213,22 @@ def test_future_placeholder_bar_is_not_evaluated(monkeypatch: pytest.MonkeyPatch
     assert out["run_id"] == f"signal_A_{last_ts}"
     assert out["symbols"][0]["ts"] == last_ts
     assert all(sig.get("bar_ts") != int(NOW.timestamp()) + 1800 for sig in out["symbols"])
+
+
+def test_lock_path_sits_next_to_database(tmp_path):
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    backend_dir = Path(__file__).resolve().parents[1]
+    db_path = tmp_path / "state" / "trading.db"
+    result = subprocess.run(
+        [sys.executable, "-c", "from app.signal_runner import LOCK_PATH; print(LOCK_PATH)"],
+        cwd=backend_dir,
+        env={**os.environ, "TRADING_DB_PATH": str(db_path)},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert Path(result.stdout.strip()) == db_path.parent / ".signal_runner.lock"

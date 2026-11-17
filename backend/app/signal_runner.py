@@ -31,7 +31,7 @@ from .watchdog import TIMEFRAME_LIMIT_SECONDS
 
 RUNNER = "signal-runner"
 AGENT = "strategy-a-signals"
-LOCK_PATH = Path(__file__).resolve().parent.parent.parent / "data" / ".signal_runner.lock"
+LOCK_PATH = settings.db_path.parent / ".signal_runner.lock"
 LOCK_STALE_SECONDS = 15 * 60
 RUN_STALE_SECONDS = 20 * 60
 REFRESH_COOLDOWN_SECONDS = 60
