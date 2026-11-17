@@ -19,7 +19,7 @@ Target: existing OVHcloud VPS-1 — Ubuntu 24.04 LTS, 2 vCores, 3.7 GB RAM, 40 G
 | `deploy/README.md` | This plan, inventory and open facts. | — |
 | `deploy/docker-compose.yml` | Backend + web stack. **Expects Docker Engine + Compose v2.** | Project directory `/opt/tradingdesk/deploy`; publishes `127.0.0.1:8000`; web container uses host networking (80/443); mounts `../data`, `../config:ro`, `./secrets/moomoo`; containers run as uid/gid 1000; interpolates `deploy/.env`. Backend env allowlist: `MOOMOO_ACCOUNT_ID=5829922`, `MOOMOO_MARKET_ID=100`, `MOOMOO_ALLOW_ORDERS=false`, `EXECUTION_AUTOMATION=false`, empty `CONTROL_TOKEN` / `EXECUTION_AGENT_TOKEN`. |
 | `deploy/.env.example` | Variable template; contains no secrets. Copy to `deploy/.env` on the server with mode 600. | `DOMAIN` must resolve publicly; Caddy reads `ACME_EMAIL`, `BASIC_AUTH_USER`, `BASIC_AUTH_HASH`. Single-quote the bcrypt hash, or Compose reads `$2a$…` as interpolation. |
-| `deploy/Caddyfile` | Site block: automatic TLS, HTTP Basic Auth, `/api/*` → `127.0.0.1:8000`, unauthenticated `/healthz`, SPA fallback. **Written for the `caddy:2.8` container**; the directives exist in host Caddy 2.6.2, but paths (`/srv`) and the global block need adapting. | Public hostname, ports 80/443 reachable for ACME, backend on loopback. |
+| `deploy/Caddyfile` | Site block: automatic TLS, HTTP Basic Auth, `/api/*` → `127.0.0.1:8000`, unauthenticated `/healthz`, SPA fallback. **Written for the `caddy:2.8` container**; the directives exist in host Caddy 2.6.2, but paths (`/srv`) and the global block need adapting. | Public hostname, ports 80/443 reachable for ACME, backend on loopback **started with `--proxy-headers --forwarded-allow-ips 127.0.0.1`** (see §8). |
 | `deploy/backend/Dockerfile` | FastAPI image with Node and the moomoo CLI. **Expects Docker**; needs network during build. | `python:3.12-slim-bookworm`; creates user `desk` (uid 1000), `HOME=/home/desk`; installs `@moomoo/moomoo-cli@0.5.0` with `MOOMOO_CLI_LIBC=glibc`; app at `/app`, DB at `/app/data`. |
 | `deploy/backend/healthcheck.py` | Container health probe. | Python stdlib only; GET `127.0.0.1:8000/api/health`. |
 | `deploy/web/Dockerfile` | Dashboard image: Node 20 build stage, Caddy 2.8 runtime. **Expects Docker.** | Builds `frontend/` with `npm ci`; serves the bundle from `/srv` using `deploy/Caddyfile`. |
@@ -96,9 +96,11 @@ systemd timers (America/New_York calendar):
   auth      every 20 minutes, 07:00–19:40 on weekdays
 ```
 
-Caddy intentionally uses `network_mode: host` so the backend still sees `127.0.0.1` as the client address. That keeps
-the existing loopback-only guards on `/api/agents/intelligence/ingest`, `/api/broker/sync` and `/api/broker/reconcile`
-meaningful in production instead of silently enabling remote calls.
+Caddy runs with `network_mode: host` so it can bind 80/443 and reach the backend on `127.0.0.1:8000`. Every proxied
+request therefore reaches FastAPI from `127.0.0.1`; the backend **must** start with
+`--proxy-headers --forwarded-allow-ips 127.0.0.1` so `request.client.host` reflects the real caller. Without those
+flags every proxied request appears to be loopback and bypasses `_require_loopback` on
+`/api/agents/intelligence/ingest`, `/api/broker/sync` and `/api/broker/reconcile`.
 
 ## 2. Requirement review
 
@@ -260,6 +262,10 @@ credential renewal that can be guaranteed. Never copy or print `token.json`, and
 ## 8. TLS, authentication, SSH
 
 - Caddy obtains and renews certificates automatically (needs ports 80/443 and a resolvable DNS name).
+- **Proxy headers are mandatory.** Behind Caddy every request connects from `127.0.0.1`, so run uvicorn with
+  `--proxy-headers --forwarded-allow-ips 127.0.0.1` (adapt the container CMD or the native service command). Without
+  them the backend treats every caller as loopback and the loopback-only ingest and broker-sync guards accept remote
+  requests through the proxy.
 - Passwords are not stored by the app: the browser sends Basic Auth to Caddy; Caddy holds only a bcrypt hash in
   `deploy/.env` (`chmod 600`). The FastAPI operator token (`CONTROL_TOKEN`) stays empty, so operator-only endpoints
   keep answering 503.

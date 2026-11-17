@@ -26,8 +26,10 @@
 		}
 
 		handle /api/* {
-			# The web container uses host networking, so the backend sees 127.0.0.1.
-			# That keeps the loopback-only ingest and broker-sync guards meaningful.
+			# Proxied requests reach the backend from 127.0.0.1, so uvicorn MUST run with
+			# --proxy-headers --forwarded-allow-ips 127.0.0.1 (see deploy/README.md §8).
+			# Without those flags every caller looks like loopback and the loopback-only
+			# ingest and broker guards are bypassed.
 			reverse_proxy 127.0.0.1:8000
 		}
 

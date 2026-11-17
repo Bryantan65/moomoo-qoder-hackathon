@@ -56,8 +56,10 @@ services:
       ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in deploy/.env}
       BASIC_AUTH_USER: ${BASIC_AUTH_USER:?set BASIC_AUTH_USER in deploy/.env}
       BASIC_AUTH_HASH: ${BASIC_AUTH_HASH:?set BASIC_AUTH_HASH in deploy/.env}
-    # Host networking preserves 127.0.0.1 as the backend's client address, so the
-    # loopback-only ingest and broker endpoints behave exactly as they do locally.
+    # Host networking lets Caddy bind 80/443 and reach the backend on loopback.
+    # Consequence: proxied requests reach FastAPI from 127.0.0.1, so uvicorn must run
+    # with --proxy-headers --forwarded-allow-ips 127.0.0.1 or the loopback-only
+    # ingest/broker guards see every remote caller as local (see deploy/README.md §8).
     network_mode: host
     depends_on:
       backend:

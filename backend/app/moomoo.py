@@ -89,9 +89,15 @@ def _guard(args: list[str]) -> None:
     if lowered[0] not in _ALLOWED_TOP:
         raise CommandNotAllowed(f"command not allowlisted: {args[0]}")
     if lowered[0] == "sim":
-        if any(tuple(lowered[: len(prefix)]) == prefix for prefix in _SIM_READ_PREFIXES):
-            return
-        raise CommandNotAllowed(f"sim subcommand is not read-only: {' '.join(args[:3])}")
+        matched = next((prefix for prefix in _SIM_READ_PREFIXES if tuple(lowered[: len(prefix)]) == prefix), None)
+        if matched is None:
+            raise CommandNotAllowed(f"sim subcommand is not read-only: {' '.join(args[:3])}")
+        # The prefix names a read verb, but later argv can still smuggle a write verb
+        # (e.g. `sim order list place`); scan the remainder instead of returning early.
+        for token in lowered[len(matched) :]:
+            if token in _FORBIDDEN_TOKENS:
+                raise CommandNotAllowed(f"read-only guard blocked token: {token}")
+        return
     for token in lowered:
         if token in _FORBIDDEN_TOKENS:
             raise CommandNotAllowed(f"read-only guard blocked token: {token}")

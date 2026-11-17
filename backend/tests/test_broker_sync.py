@@ -279,6 +279,8 @@ def test_cli_guard_allows_only_read_order_commands():
         ["sim", "order", "modify"],
         ["sim", "order", "cancel"],
         ["sim", "order", "max-qty"],
+        ["sim", "order", "list", "place"],
+        ["sim", "position", "buy"],
         ["order", "history"],
         ["trading", "order", "place"],
     ):

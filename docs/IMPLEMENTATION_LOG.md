@@ -858,4 +858,9 @@ approval, CLI re-login, order authorization).
    routing was added; no cloud schedule or paid resource was created.
 7. **Checks.** `python -m pytest tests -q` → **184 passed**; `npx tsc -b` clean (exit 0). `docker compose config`
    validated earlier with a throwaway env (since deleted); images were not built locally.
+8. **Review follow-up on the same branch.** `moomoo._guard` no longer returns on an allowlisted `sim` read prefix: it
+   scans the remaining argv tokens, so `sim order list place` and `sim position buy` are refused (tests added). The
+   Caddyfile, compose comment and README now state that a proxied backend must run uvicorn with `--proxy-headers
+   --forwarded-allow-ips 127.0.0.1`; otherwise every proxied request appears as loopback and `_require_loopback` on the
+   ingest and broker endpoints is bypassed. No trading flag or config value changed.
 
