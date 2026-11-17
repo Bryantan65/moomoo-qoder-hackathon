@@ -40,8 +40,20 @@ Lower(t)         = min( Open(t), Close(t-1, 16:00) ) * (1 - sigma)
 | Forced exit | The session's last bar always flattens the position at its close |
 | Reversal | Optional, same bar, only in `long_short` (`allow_same_bar_reversal`, default true) |
 | Sizing | `floor(equity_previous_day / session_open)` shares; ≤100% notional, no leverage |
-| Costs | $0.0035/share commission on entry and exit + $0.001/share slippage each way |
+| Costs | Parameterized cost model; default = moomoo US retail fees + $0.001/share slippage assumption (see below) |
 | Fill | Evaluation-bar close, adjusted by slippage |
+
+### Cost model
+
+`backend/app/costs.py` holds the fee model; every run stores the resolved model in `diagnostics.cost_model`.
+
+| Model | Composition | Status |
+| --- | --- | --- |
+| `moomoo_us_retail_2026_10` (default) | $0 commission, $0 platform fee, SEC fee 0.0000206 × notional on sells (min $0.01), TAF $0.00/share sells, CAT $0.000003/share, + $0.001/share slippage | Broker fees confirmed against the moomoo US fee schedule (updated 2026-10-01); slippage is an assumption |
+| `paper_v2_legacy` | $0.0035/share commission both ways + $0.001/share slippage | Reproduces the pre-parameterisation matrix |
+
+Because the SEC fee is ad valorem, the evidenced schedule costs **more** than the old assumption for expensive ETFs
+(≈$0.0152/share on a $740 SPY sell versus $0.0035) and **less** for cheap ones (≈$0.0049/share on a $240 IWM sell).
 
 VWAP is cumulative within the session from typical price × volume. The dashboard shows bands, VWAP, σ and the implied
 signal from the newest stored bar.
@@ -54,19 +66,20 @@ signal from the newest stored bar.
 - Volatility-target sizing exists in the code (`sizing = "vol_target"`) but the 4×-leverage variant from the paper is
   excluded because this desk does not use leverage.
 
-## First real results (2025-09-11 → 2026-11-16, 264 traded sessions)
+## Results (2025-09-11 → 2026-11-16, 264 traded sessions)
 
-No leverage, paper costs, buy & hold fee-free over the same window. Full table and interpretation live in
-`docs/IMPLEMENTATION_LOG.md`; the dashboard reads the same persisted runs.
+No leverage, moomoo retail fees (default cost model), buy & hold fee-free over the same window. Full table and
+interpretation live in `docs/IMPLEMENTATION_LOG.md`; the dashboard reads the same persisted runs. The prior matrix
+(`paper_v2_legacy`) is retained in the journal and its returns are given in Delta.
 
-| Symbol | Mode | Total | Sharpe | Max DD | Trades | Buy & hold |
-| --- | --- | --- | --- | --- | --- | --- |
-| SPY | long_short | +1.65% | 0.29 | −4.53% | 260 | +10.57% |
-| QQQ | long_short | +6.23% | 0.73 | −5.53% | 268 | +9.25% |
-| IWM | long_short | +5.33% | 0.64 | −10.51% | 266 | +11.85% |
-| SPY | long_only | −1.48% | −0.42 | −2.26% | 119 | +10.57% |
-| QQQ | long_only | −0.27% | −0.03 | −4.76% | 122 | +9.25% |
-| IWM | long_only | −0.81% | −0.13 | −6.44% | 125 | +11.85% |
+| Symbol | Mode | Total | Sharpe | Max DD | Trades | Fees | Buy & hold | Delta vs legacy |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| SPY | long_short | +1.36% | 0.24 | −4.73% | 260 | $536 | +10.57% | −0.29 pp |
+| QQQ | long_short | +5.97% | 0.71 | −5.59% | 268 | $560 | +9.25% | −0.26 pp |
+| IWM | long_short | +5.47% | 0.66 | −10.45% | 266 | $574 | +11.85% | +0.14 pp |
+| SPY | long_only | −1.61% | −0.46 | −2.29% | 119 | $243 | +10.57% | −0.13 pp |
+| QQQ | long_only | −0.40% | −0.06 | −4.78% | 122 | $251 | +9.25% | −0.13 pp |
+| IWM | long_only | −0.75% | −0.12 | −6.42% | 125 | $259 | +11.85% | +0.06 pp |
 
 Every run trails buy & hold on this sample. QQQ long_short is the strongest variant. Treat this as a measured result,
 not a final verdict: the published paper uses a 2016–2023 sample with leverage, and this desk uses none.
@@ -78,10 +91,10 @@ Benchmarks are attached to every v2 run over the identical-date daily window: **
 
 | Run | Total | Sharpe | Max DD | Buy & hold | Matched risk |
 | --- | --- | --- | --- | --- | --- |
-| SPY long_short | +1.65% | 0.29 | −4.53% | +10.57% | +3.13% |
-| QQQ long_short | +6.23% | 0.73 | −5.53% | +9.25% | +2.97% |
-| IWM long_short | +5.33% | 0.64 | −10.51% | +11.85% | +3.68% |
-| **Portfolio (equal ⅓ capital)** | **+4.40%** | **0.68** | **−4.18%** | **+10.56%** | **+3.20%** |
+| SPY long_short | +1.36% | 0.24 | −4.73% | +10.57% | +3.13% |
+| QQQ long_short | +5.97% | 0.71 | −5.59% | +9.25% | +2.97% |
+| IWM long_short | +5.47% | 0.66 | −10.45% | +11.85% | +3.68% |
+| **Portfolio (equal ⅓ capital)** | **+4.26%** | **0.66** | **−4.26%** | **+10.56%** | **+3.20%** |
 
 - Long/short beats long-only consistently on all three symbols; the short leg carries the edge in this sample.
 - The portfolio earns about +1.2 points over matched risk but still trails plain buy & hold. That is the honest verdict.
@@ -114,7 +127,9 @@ Benchmarks are attached to every v2 run over the identical-date daily window: **
 - No queue simulation; fills assume the full size at close ± $0.001.
 - No borrow fees or short-locate costs; the paper's ETF shorts are assumed available.
 - No leverage and no volatility targeting in the competition variant.
-- Commission $0.0035/share and slippage $0.001/share follow the paper; moomoo's actual paper fills may differ.
+- Fees follow the moomoo US retail schedule (see the cost model table); whether paper fills are charged the same is
+  unconfirmed (DECISIONS.md Q2). Slippage ($0.001/share) is an assumption and understates impact on a $740 ETF.
+- Short borrow is assumed free; no locate or hard-to-borrow fees. This is unconfirmed for the paper account.
 
 ## Reproducing a run
 

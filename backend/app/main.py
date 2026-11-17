@@ -24,7 +24,8 @@ STRATEGY_META = {
             "Intraday momentum on ETFs. 14-session time-of-day volatility bands around the session open, "
             "adjusted for the overnight gap, evaluated every 30 minutes. Entries on a close outside the band; "
             "trailing stop at max(band, VWAP) for longs and min(band, VWAP) for shorts; always flat into the close. "
-            "Costs of $0.0035/share commission plus $0.001/share slippage. No leverage."
+            "Costs: moomoo US retail fees ($0 commission, SEC fee on sells, CAT) plus a $0.001/share slippage "
+            "assumption. No leverage."
         ),
         "source": "Zarattini, Aziz & Barbon (2025), 'Beat the Market'",
         "description": "Primary competition paper-trading candidate. Backtests are simulated and never mixed with paper fills.",

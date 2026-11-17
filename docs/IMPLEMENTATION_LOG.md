@@ -433,3 +433,45 @@ phases) and +4 `test_execution.py` (after-hours entry denied for A, after-hours 
 block at 12:56, holiday blocks all orders). `python -m pytest tests -q` → **97 passed**; `npx tsc -b` clean.
 
 Nothing was submitted, no automation was enabled, no schedule was created.
+
+## Session 8 — Parameterised cost model, matrix re-run (2026-11-17)
+
+### Cost model (`backend/app/costs.py`)
+
+- `CostModel` with named components: commission/share, SEC fee (rate × notional, sells only, min $0.01), TAF/share
+  (sells only), CAT/share (both sides), slippage/share (labelled assumption). `fees(qty, price, is_buy)` and
+  `fill_price(price, is_buy)` are the only cost entry points.
+- Two models: `moomoo_us_retail_2026_10` (default; fee schedule updated 2026-10-01) and `paper_v2_legacy` (the old
+  $0.0035/share assumption, kept to reproduce prior runs).
+- `strat.Params` now carries `cost_model` (id) and an optional `slippage_per_share` override (default `None` keeps the
+  model value). Strategy A, Strategy C and the Strategy B shadow replay all price fills through the same model.
+  `diagnostics.cost_model` records the resolved model for every run, including the portfolio run.
+
+### Re-run (same data, same signals, costs only)
+
+| Run | Legacy model | Moomoo retail | Delta | Fees (legacy → retail) |
+| --- | --- | --- | --- | --- |
+| SPY long_short | +1.65% | +1.36% | −0.29 pp | $256 → $536 |
+| QQQ long_short | +6.23% | +5.97% | −0.26 pp | $290 → $560 |
+| IWM long_short | +5.33% | +5.47% | +0.14 pp | $723 → $574 |
+| SPY long_only | −1.48% | −1.61% | −0.13 pp | $115 → $243 |
+| QQQ long_only | −0.27% | −0.40% | −0.13 pp | $128 → $251 |
+| IWM long_only | −0.81% | −0.75% | +0.06 pp | $329 → $259 |
+| Portfolio long_short | +4.40% | +4.26% | −0.14 pp | $421 → $553 |
+
+IWM improves: its ~$240 price makes the ad valorem SEC fee cheaper than the old per-share commission; SPY (~$740) and
+QQQ (~$600) pay more. Break-even is ≈$340/share of round-trip notional. Buy & hold benchmarks are unchanged (fee-free).
+The conclusion does not change — every variant still trails buy & hold on this sample.
+
+`paper_v2_legacy` runs stay in the journal as history; the new runs are the current matrix. Nothing was tuned: signals,
+sizing and exits are untouched.
+
+### Tests — 103 passed
+
++6 `test_costs.py` (retail buy = CAT only, sell = SEC on notional with $0.01 minimum, retail sell fee > legacy at ETF
+prices, slippage direction, unknown model rejected, params default + slippage override) and the Strategy B replay test
+now asserts P&L against the cost model instead of a hard-coded commission. Full suite **103 passed**.
+
+### Second run of the Sprint list
+
+- 1-minute VWAP remains blocked (CLI logged out). No schedule created, no order sent.

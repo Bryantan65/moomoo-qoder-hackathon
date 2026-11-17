@@ -672,8 +672,7 @@ def replay_shadow(
     epochs = _news_epochs(news_rows)
     window = CATALYST_WINDOW_HOURS * 3600
     notional = capital * SHADOW_NOTIONAL_PCT
-    commission = params.commission_per_share
-    slippage = params.slippage_per_share
+    cost = params.costs()
 
     cash = capital
     position: dict | None = None
@@ -691,8 +690,8 @@ def replay_shadow(
             hit = close < stop if position["side"] == "long" else close > stop
             forced = i + 1 >= len(frame) or sessions[i + 1] != row["session"]
             if hit or forced:
-                exit_price = close - slippage if position["side"] == "long" else close + slippage
-                fees = position["qty"] * commission
+                exit_price = cost.fill_price(close, position["side"] == "short")
+                fees = cost.fees(position["qty"], exit_price, position["side"] == "short")
                 gross = (exit_price - position["entry_price"]) * position["qty"]
                 if position["side"] == "short":
                     gross = (position["entry_price"] - exit_price) * position["qty"]
@@ -737,11 +736,11 @@ def replay_shadow(
         if catalyst_ts is None:
             continue
         next_open = float(frame.iloc[i + 1]["open"])
-        fill = next_open + slippage if state == "long" else next_open - slippage
+        fill = cost.fill_price(next_open, state == "long")
         qty = float(np.floor(notional / fill)) if fill > 0 else 0.0
         if qty <= 0:
             continue
-        entry_fees = qty * commission
+        entry_fees = cost.fees(qty, fill, state == "long")
         cash -= entry_fees
         position = {
             "side": state,

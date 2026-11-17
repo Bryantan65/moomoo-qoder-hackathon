@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import pytest
 
-from app import news_hunter
+from app import costs, news_hunter
 from app.db import init_db, session
 
 NY = ZoneInfo("America/New_York")
@@ -137,7 +137,10 @@ def test_shadow_replay_fills_next_open_without_lookahead(monkeypatch: pytest.Mon
     assert trade["exit_price"] == pytest.approx(102.799)
     assert trade["exit_reason"] == "session_close"
     assert trade["qty"] == 19
-    assert trade["pnl"] == pytest.approx(19 * 0.298 - 2 * 19 * 0.0035)
+    model = costs.get("moomoo_us_retail_2026_10")
+    expected_fees = model.fees(19, 102.501, is_buy=True) + model.fees(19, 102.799, is_buy=False)
+    assert trade["pnl"] == pytest.approx(19 * 0.298 - expected_fees)
+    assert trade["fees"] == pytest.approx(expected_fees)
 
     future = news_hunter.replay_shadow("SPY", [{"ts": _iso(2801), "catalyst": "earnings"}], capital=10_000)
     assert future["status"] == "no_signals"

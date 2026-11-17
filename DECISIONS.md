@@ -130,8 +130,12 @@ Confirmed moomoo US retail schedule (Moomoo Financial Inc. fee schedule, updated
 Source: <https://www.moomoo.com/us/support/topic4_66> (fetched 2026-11-17).
 
 - The previous research model ($0.0035/share commission + $0.001/share slippage) is **not** the moomoo schedule. The
-  backtester now takes an explicit cost model: evidenced broker fees + an explicit slippage assumption. Legacy runs are
-  preserved and labelled with the model that produced them.
+  backtester now takes an explicit cost model (`backend/app/costs.py`): the default `moomoo_us_retail_2026_10` applies
+  the evidenced fees above, `paper_v2_legacy` reproduces the old assumption, and every run stores the resolved model in
+  `diagnostics.cost_model`. Legacy runs are preserved and labelled with the model that produced them.
+- **Confirmed effect:** because the SEC fee is ad valorem, the evidenced schedule costs more than the old assumption for
+  expensive ETFs and less for cheap ones. Round-trip break-even is ≈$340/share. Re-running the matrix moved SPY −0.29 pp,
+  QQQ −0.26 pp, IWM +0.14 pp; equal-capital portfolio +4.40% → +4.26% (fees $421 → $553 over 264 sessions).
 - **Assumption A1:** paper (simulated) trades are charged the same schedule as retail live trades. The fee page does not
   discuss paper accounts. Organizer question Q2.
 - **Assumption A2:** slippage. Backtests apply a configurable per-share or basis-point slippage to model queue and

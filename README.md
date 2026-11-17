@@ -26,10 +26,13 @@ Moomoo × Qoder AI Trading Agent Challenge (17–28 Nov 2026).
 | Cloud agents | Read-only vault session verified earlier; no recurring deployment | Agent Operations page |
 | Decisions / rule source of truth | Written | `DECISIONS.md` |
 
-**Real results snapshot** (no leverage, paper costs, benchmarks fee-free over the same window): QQQ long_short +6.23%
-(Sharpe 0.73) leads Strategy A; the equal-capital portfolio returns **+4.40%** against buy & hold **+10.56%** and
-matched risk **+3.20%**. Strategy C returns +1.9–2.6% with ~2% exposure. Every backtest trails buy & hold on this
-sample — reported as measured, not tuned. Full table: `docs/IMPLEMENTATION_LOG.md`, methodology: `docs/strategy-a.md`.
+**Real results snapshot** (no leverage, moomoo retail fees + $0.001/share slippage assumption, buy & hold fee-free over
+the same window): QQQ long_short +5.97% (Sharpe 0.71) leads Strategy A; the equal-capital portfolio returns **+4.26%**
+against buy & hold **+10.56%** and matched risk **+3.20%**. Strategy C returns +1.9–2.6% with ~2% exposure. Every
+backtest trails buy & hold on this sample — reported as measured, not tuned. Switching from the old $0.0035/share
+assumption to the evidenced schedule (SEC fee on sells) moved SPY −0.29 pp and QQQ −0.26 pp, but raised IWM +0.14 pp,
+because the ad valorem SEC fee is cheaper than the old per-share assumption below ≈$340.
+Full table: `docs/IMPLEMENTATION_LOG.md`, methodology: `docs/strategy-a.md`.
 
 **Blocked:** the CLI is logged out (`token.status = not logged_in`, `permissions quote:false trade:false`). That blocks the
 account funds snapshot (HTTP 403), 1-minute bar import (and therefore the 1-minute VWAP validation), unusual-activity

@@ -6,7 +6,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from . import metrics
+from . import costs, metrics
 
 STRATEGY_KEY = "A"
 STRATEGY_NAME = "ETF Noise-Band Momentum"
@@ -19,8 +19,8 @@ DEFAULT_PARAMS = {
     "vol_target": 0.02,
     "max_leverage": 1.0,
     "initial_capital": 100_000.0,
-    "commission_per_share": 0.0035,
-    "slippage_per_share": 0.001,
+    "cost_model": costs.DEFAULT_COST_MODEL,
+    "slippage_per_share": None,    # None keeps the cost model's labelled slippage assumption
     "allow_same_bar_reversal": True,
 }
 
@@ -33,8 +33,8 @@ class Params:
     vol_target: float = 0.02
     max_leverage: float = 1.0
     initial_capital: float = 100_000.0
-    commission_per_share: float = 0.0035
-    slippage_per_share: float = 0.001
+    cost_model: str = costs.DEFAULT_COST_MODEL
+    slippage_per_share: float | None = None
     allow_same_bar_reversal: bool = True
 
     @classmethod
@@ -44,6 +44,9 @@ class Params:
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+    def costs(self) -> costs.CostModel:
+        return costs.with_slippage(costs.get(self.cost_model), self.slippage_per_share)
 
 
 def _session_frame(bars: pd.DataFrame) -> pd.DataFrame:
@@ -201,11 +204,13 @@ def run_backtest(
     equity_points: list[tuple[int, float]] = []
     position_bars = 0
 
-    def fees_for(qty: float) -> float:
-        return abs(qty) * params.commission_per_share
+    cost = params.costs()
+
+    def fees_for(qty: float, price: float, is_buy: bool) -> float:
+        return cost.fees(qty, price, is_buy)
 
     def fill(price: float, is_buy: bool) -> float:
-        return price + params.slippage_per_share if is_buy else price - params.slippage_per_share
+        return cost.fill_price(price, is_buy)
 
     for row in frame.itertuples(index=False):
         session = row.session
@@ -226,7 +231,7 @@ def run_backtest(
                 cash += qty * fill(price, False)
             else:
                 cash -= qty * fill(price, True)
-            exit_fee = fees_for(qty)
+            exit_fee = fees_for(qty, price, side == "short")
             cash -= exit_fee
             if side == "long":
                 pnl = (price - entry_price) * qty - entry_fees - exit_fee
@@ -271,7 +276,7 @@ def run_backtest(
             if qty <= 0:
                 return
             price_filled = fill(price, new_side == "long")
-            fee = fees_for(qty)
+            fee = fees_for(qty, price_filled, new_side == "long")
             if new_side == "long":
                 cash -= qty * price_filled + fee
             else:
@@ -355,6 +360,7 @@ def run_backtest(
         "vwap_source": full_frame.attrs.get("vwap_source", "30m typical price"),
         "engine_version": ENGINE_VERSION,
         "params": params.to_dict(),
+        "cost_model": params.costs().to_dict(),
         "methodology": (
             "Zarattini, Aziz & Barbon (2025) intraday momentum: 14-session time-of-day volatility bands, "
             "overnight-gap-adjusted boundaries, semi-hourly evaluation, trailing stop at max(band, VWAP) for longs "
@@ -362,8 +368,10 @@ def run_backtest(
         ),
         "approximations": [
             f"VWAP is built from {full_frame.attrs.get('vwap_source', '30m typical price')} (typical price x volume), not tick data.",
-            "Signals fill at the evaluation bar close plus $0.001/share slippage; no queue simulation.",
-            "Costs: $0.0035/share commission plus $0.001/share slippage, as in the paper.",
+            f"Signals fill at the evaluation bar close plus ${params.costs().slippage_per_share:.4f}/share slippage "
+            "(research assumption, not a broker fee); no queue simulation.",
+            f"Fees: {params.costs().label}. SEC fee is charged on sells at "
+            f"{params.costs().sec_fee_rate} x notional (min ${params.costs().sec_fee_min:.2f}).",
         ],
     }
     return {"signals": signals, "trades": trades, "equity": equity_points, "metrics": perf, "diagnostics": diagnostics}

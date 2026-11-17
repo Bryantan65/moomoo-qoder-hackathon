@@ -127,11 +127,13 @@ def run_backtest(
     day_qty: dict = {}
     position_bars = 0
 
-    def fees_for(qty: float) -> float:
-        return abs(qty) * params.commission_per_share
+    cost = params.costs()
+
+    def fees_for(qty: float, price: float, is_buy: bool) -> float:
+        return cost.fees(qty, price, is_buy)
 
     def fill(price: float, is_buy: bool) -> float:
-        return price + params.slippage_per_share if is_buy else price - params.slippage_per_share
+        return cost.fill_price(price, is_buy)
 
     def close_position(row, price: float, reason: str) -> None:
         nonlocal cash, position, side, entry_price, entry_fees
@@ -142,7 +144,7 @@ def run_backtest(
             cash += qty * fill(price, False)
         else:
             cash -= qty * fill(price, True)
-        exit_fee = fees_for(qty)
+        exit_fee = fees_for(qty, price, side == "short")
         cash -= exit_fee
         if side == "long":
             pnl = (price - entry_price) * qty - entry_fees - exit_fee
@@ -187,7 +189,7 @@ def run_backtest(
         if qty <= 0:
             return
         price_filled = fill(price, new_side == "long")
-        fee = fees_for(qty)
+        fee = fees_for(qty, price_filled, new_side == "long")
         cash += (-qty * price_filled - fee) if new_side == "long" else (qty * price_filled - fee)
         position = qty if new_side == "long" else -qty
         side = new_side
@@ -254,6 +256,7 @@ def run_backtest(
         "vwap_source": full.attrs.get("vwap_source", "30m typical price"),
         "engine_version": ENGINE_VERSION,
         "params": params.to_dict(),
+        "cost_model": params.costs().to_dict(),
         "gates": gates.to_dict(),
         "methodology": (
             "Strategy A noise bands plus three confirmation gates: time-of-day relative volume, a high-volatility "

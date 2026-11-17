@@ -221,6 +221,10 @@ export default function Strategies({ navigate }: { navigate: (route: string) => 
   };
 
   const equityPoints = (selectedRun?.equity ?? []).map((p) => ({ ts: p.ts, value: p.equity }));
+  const costModel = selectedRun?.diagnostics.cost_model as { label?: string; slippage_per_share?: number } | undefined;
+  const costLabel = costModel?.label
+    ? `${costModel.label}`
+    : "moomoo US retail fees + $0.001/sh slippage";
 
   return (
     <div className="page">
@@ -418,7 +422,7 @@ export default function Strategies({ navigate }: { navigate: (route: string) => 
               <Row label="Lookback" value="14 sessions" />
               <Row label="Evaluation" value="every 30 minutes" />
               <Row label="Exit" value="trailing band/VWAP stop · flat at close" />
-              <Row label="Costs" value="$0.0035/sh + $0.001/sh" />
+              <Row label="Costs" value={<span className="small">{costLabel}</span>} />
               <Row label="Leverage" value="none (≤100% gross)" />
               {selectedRun && (
                 <div style={{ marginTop: 12 }}>
