@@ -283,53 +283,98 @@ def run_once(
     return payload
 
 
-def _parse_bar_ts(raw: dict, bars: dict) -> int | None:
-    value = raw.get("bar_ts") or (bars.get(raw.get("symbol")) or {}).get("bar_ts")
-    if isinstance(value, (int, float)) and value > 0:
-        return int(value)
-    key = raw.get("time_key") or (bars.get(raw.get("symbol")) or {}).get("time_key")
-    if isinstance(key, (int, float)) and key > 0:
-        return int(key)
-    if isinstance(key, str) and key.strip():
-        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
-            try:
-                parsed = datetime.strptime(key.strip(), fmt).replace(tzinfo=market_calendar.NY)
-            except ValueError:
-                continue
-            return int(parsed.timestamp())
-    return None
+def _bar_epoch(raw: dict, bars: dict) -> tuple[int | None, str | None]:
+    """Resolve the bar timestamp from the payload itself; never from a model-written age."""
+    symbol = str(raw.get("symbol") or "").upper()
+    bar = bars.get(symbol) or {}
+    had_input = False
+    for value in (raw.get("bar_ts"), bar.get("bar_ts"), raw.get("time_key"), bar.get("time_key")):
+        if value is None or isinstance(value, bool):
+            continue
+        had_input = True
+        if isinstance(value, (int, float)) and value > 0:
+            return (int(value / 1000) if value > 1_000_000_000_000 else int(value)), None
+        if isinstance(value, str) and value.strip():
+            text = value.strip()
+            if text.isdigit():
+                number = int(text)
+                return (number // 1000 if number > 1_000_000_000_000 else number), None
+            for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
+                try:
+                    parsed = datetime.strptime(text, fmt).replace(tzinfo=market_calendar.NY)
+                except ValueError:
+                    continue
+                return int(parsed.timestamp()), None
+            return None, "malformed_bar_time"
+    return (None, "malformed_bar_time") if had_input else (None, "missing_bar_time")
 
 
-def _normalize_cloud_proposal(raw: dict, run_ts: str, bars: dict) -> tuple[dict | None, dict | None]:
-    """Cloud output is untrusted input: validate, drop routing fields, never mint a ticket."""
+def _normalize_cloud_proposal(
+    raw: dict, run_ts: str, anchor_epoch: int, bars: dict
+) -> tuple[dict | None, dict | None]:
+    """Cloud output is untrusted input: recompute freshness and drop routing fields."""
     symbol = str(raw.get("symbol") or "").upper()
     if symbol not in settings.universe:
         return None, {"symbol": raw.get("symbol"), "reason": "outside_universe"}
     side = raw.get("side")
     if side not in {"long", "short"}:
         return None, {"symbol": symbol, "reason": "invalid_side", "detail": side}
-    bar = bars.get(symbol) or {}
-    age = raw.get("data_age_seconds", bar.get("age_seconds"))
-    age = int(age) if isinstance(age, (int, float)) else None
-    if age is None:
-        return None, {"symbol": symbol, "reason": "unknown_age"}
+    strategy = raw.get("strategy") or "A"
+    if str(strategy).upper() != "A":
+        return None, {"symbol": symbol, "reason": "strategy_not_actionable", "detail": strategy}
+
+    bar_ts, problem = _bar_epoch(raw, bars)
+    if problem:
+        return None, {"symbol": symbol, "reason": problem}
+    bar_et = datetime.fromtimestamp(bar_ts, tz=market_calendar.NY)
+    if bar_et.minute % 30 != 0 or bar_et.second != 0:
+        return None, {
+            "symbol": symbol,
+            "reason": "misaligned_bar",
+            "bar_time_et": bar_et.isoformat(),
+        }
+    if bar_ts > anchor_epoch + 60:
+        return None, {"symbol": symbol, "reason": "future_dated", "bar_ts": bar_ts, "anchor_ts": anchor_epoch}
+    age = anchor_epoch - bar_ts
     if age > MAX_CLOUD_PROPOSAL_AGE_SECONDS:
-        return None, {"symbol": symbol, "reason": "stale", "age_seconds": age, "limit_seconds": MAX_CLOUD_PROPOSAL_AGE_SECONDS}
+        return None, {
+            "symbol": symbol,
+            "reason": "stale",
+            "age_seconds": age,
+            "limit_seconds": MAX_CLOUD_PROPOSAL_AGE_SECONDS,
+            "bar_time_et": bar_et.isoformat(),
+        }
+
+    bar = bars.get(symbol) or {}
     price = raw.get("price", raw.get("close", bar.get("close")))
-    if not isinstance(price, (int, float)) or price <= 0:
+    if not isinstance(price, (int, float)) or isinstance(price, bool) or price <= 0:
         return None, {"symbol": symbol, "reason": "missing_price"}
+    price = float(price)
+    upper, lower = raw.get("band_upper"), raw.get("band_lower")
+    if isinstance(upper, (int, float)) and isinstance(lower, (int, float)) and not isinstance(upper, bool):
+        if side == "long" and price <= float(upper):
+            return None, {"symbol": symbol, "reason": "band_inconsistent", "detail": "long but price not above upper band"}
+        if side == "short" and price >= float(lower):
+            return None, {"symbol": symbol, "reason": "band_inconsistent", "detail": "short but price not below lower band"}
+
+    reported_age = raw.get("data_age_seconds", bar.get("age_seconds"))
+    reported_age = int(reported_age) if isinstance(reported_age, (int, float)) and not isinstance(reported_age, bool) else None
+    age_note = None
+    if reported_age is not None and abs(reported_age - age) > 60:
+        age_note = f"agent reported {reported_age}s; recomputed {age}s from bar {bar_et.isoformat()}"
     clean = {k: v for k, v in raw.items() if k not in ROUTING_FIELDS}
-    bar_ts = _parse_bar_ts(raw, bars)
     return (
         {
             "ts": run_ts,
             "bar_ts": bar_ts,
-            "bar_time_et": raw.get("bar_time_et") or bar.get("time_key"),
+            "bar_time_et": bar_et.isoformat(),
             "symbol": symbol,
             "side": side,
-            "strategy": raw.get("strategy") or "A",
-            "price": float(price),
+            "strategy": "A",
+            "price": price,
             "data_age_seconds": age,
+            "reported_age_seconds": reported_age,
+            "age_note": age_note,
             "rationale": str(raw.get("rationale") or "")[:500],
             "confidence": raw.get("confidence"),
             "status": "proposed_not_routed",
@@ -365,12 +410,14 @@ def ingest_cloud(payload: dict) -> dict:
         claimed_epoch = _epoch(run_ts_raw)
     except ValueError as exc:
         raise ValueError(f"run_ts is not ISO-8601: {run_ts_raw!r}") from exc
-    # The cloud text is untrusted: anchor the record on the platform's event time when provided.
+    # The cloud text is untrusted: the platform's event time is the only freshness anchor.
     anchor_raw = payload.get("session_finished_at") or payload.get("observed_at")
+    if not anchor_raw:
+        raise ValueError("session_finished_at is required: freshness is computed from the platform event time")
     try:
-        epoch = _epoch(anchor_raw) if anchor_raw else claimed_epoch
-    except ValueError:
-        epoch = claimed_epoch
+        epoch = _epoch(anchor_raw)
+    except ValueError as exc:
+        raise ValueError(f"session_finished_at is not ISO-8601: {anchor_raw!r}") from exc
     run_ts = _iso(datetime.fromtimestamp(epoch, tz=timezone.utc))
     drift = claimed_epoch - epoch
     timestamp_note = None
@@ -388,7 +435,7 @@ def ingest_cloud(payload: dict) -> dict:
         if not isinstance(raw, dict):
             rejected.append({"symbol": None, "reason": "not_an_object"})
             continue
-        proposal, problem = _normalize_cloud_proposal(raw, run_ts, bars)
+        proposal, problem = _normalize_cloud_proposal(raw, run_ts, epoch, bars)
         if problem:
             rejected.append(problem)
         else:

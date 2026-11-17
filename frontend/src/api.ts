@@ -525,7 +525,7 @@ export interface AgentsView {
   }[];
   deployments: Json[];
   connections: Record<string, string>;
-  scheduling: Record<string, string | number>;
+  scheduling: Record<string, unknown>;
 }
 
 export interface IntelligenceView {

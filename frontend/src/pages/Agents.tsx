@@ -94,6 +94,8 @@ export default function Agents() {
           <Row label="Cloud trigger" value={<span className="small">{String(data?.scheduling.cloud_trigger ?? "5-field cron + timezone")}</span>} />
           <Row label="Overlap policy" value={<span className="small">{String(data?.scheduling.concurrency ?? "max_concurrent_runs=1")}</span>} />
           <Row label="Local cron minimum" value={`${data?.scheduling.local_qoder_cron_min_seconds ?? 60} s`} />
+          <Row label="Cloud schedule" value={<span className="small">{String(data?.scheduling.cloud_schedule_state ?? "prepared_disabled")} · {String(data?.scheduling.competition_grid_runs ?? "—")} runs in competition window · {String(data?.scheduling.measured_credits_per_run ?? "—")} credits/run measured</span>} />
+          <Row label="Pull automation" value={<span className="small">{String(data?.scheduling.local_pull_automation ?? "unknown")}</span>} />
           <p className="small muted" style={{ lineHeight: 1.65 }}>{String(data?.scheduling.note ?? "")}</p>
           <Notice tone="warn">
             No recurring paid deployment has been created. That step requires explicit approval and a separate cost decision.

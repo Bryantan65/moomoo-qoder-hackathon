@@ -10,7 +10,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import accounts, backtests, enhanced_momentum, execution, market_calendar, market_data, market_intelligence, moomoo, news_hunter, risk, signal_runner, strategy_noise_band as strat, watchdog
+from . import accounts, backtests, cloud_schedule, enhanced_momentum, execution, market_calendar, market_data, market_intelligence, moomoo, news_hunter, risk, signal_runner, strategy_noise_band as strat, watchdog
 from .config import settings
 from .db import init_db, session
 
@@ -953,10 +953,16 @@ def agents() -> dict:
             "cloud_trigger": "5-field cron + IANA timezone; no documented minimum cadence",
             "concurrency": "max_concurrent_runs=1; an overlapping trigger is recorded as skipped",
             "local_qoder_cron_min_seconds": 60,
+            "cloud_schedule_state": "prepared_disabled",
+            "prepared_plans": cloud_schedule.prepared_plans(),
+            "competition_grid_runs": len(cloud_schedule.run_grid()),
+            "measured_credits_per_run": 17.51,
+            "local_pull_automation": "paused (manual) pending approval; 14 local agent runs/day when enabled",
             "note": (
-                "No paid cloud schedule exists. A local pull automation ingests cloud runs; the 30-minute cloud "
-                "schedule is prepared with max_concurrent_runs=1, max_attempts=1 and a stop date in "
-                "docs/cloud-schedule.md, and needs approval before activation."
+                "No paid cloud schedule exists and none has been requested for activation. The 30-minute cloud "
+                "schedule is prepared as holiday/early-close-aware cron lines (max_concurrent_runs=1, "
+                "max_attempts=1, stop after 2026-11-27) in docs/cloud-schedule.md; it needs approval before "
+                "activation. The local pull automation that ingested cloud runs is disabled pending a cost decision."
             ),
         },
     }

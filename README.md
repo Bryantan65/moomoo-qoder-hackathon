@@ -23,7 +23,7 @@ Moomoo × Qoder AI Trading Agent Challenge (17–28 Nov 2026).
 | Paper execution engine | Implemented, gated off by default, mock-tested | `backend/app/execution.py`, `test_execution.py` (31), `test_execution_api.py` (13) |
 | Paper order routing | Deliberately gated: tickets only; nothing sent | `delivery_enabled=false`, no orders submitted |
 | Session calendar (4:00–20:00 ET, holidays, early closes) | Implemented, tested | `backend/app/market_calendar.py`, `test_market_calendar.py` (16) |
-| Cloud agents | Two roles configured: Market Intelligence Agent (read-only) and Paper Execution Agent (order tools denied). Cloud output is pulled by a local automation into `agent_runs` (`source=qca-pull`); no paid cloud schedule, no deployment | `docs/two-agent-architecture.md`, `docs/cloud-schedule.md`, Agent Operations page |
+| Cloud agents | Two roles configured: Market Intelligence Agent (read-only) and Paper Execution Agent (order tools denied). Cloud output is pulled locally into `agent_runs` (`source=qca-pull`); the pull automation is **paused** and the 30-minute cloud schedule stays **prepared, disabled** pending a cost decision | `docs/two-agent-architecture.md`, `docs/cloud-schedule.md`, Agent Operations page |
 | Signal-only scheduled job | Implemented, verified locally (idempotent); schedule not created | `backend/app/signal_runner.py`, `test_signal_runner.py`, `docs/cloud-schedule.md` |
 | Decisions / rule source of truth | Written | `DECISIONS.md` |
 | Submission readiness report | Written (status, blockers, open questions, evidence) | `docs/submission-readiness.md` |

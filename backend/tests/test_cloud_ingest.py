@@ -1,12 +1,18 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
 import pytest
 
 from app import market_intelligence as mi
 from app.db import init_db, session
 
-RUN_TS = 1794900000  # 2026-11-17T17:20:00Z
-BAR_KEY = "2026-11-17 12:00:00"
+NY = ZoneInfo("America/New_York")
+BAR_ET = datetime(2026, 11, 17, 12, 0, tzinfo=NY)
+BAR_TS = int(BAR_ET.timestamp())
+ANCHOR_TS = BAR_TS + 90
+ANCHOR_ISO = datetime.fromtimestamp(ANCHOR_TS, tz=timezone.utc).isoformat()
 
 
 @pytest.fixture(autouse=True)
@@ -19,19 +25,19 @@ def clean():
 
 def _payload(**overrides) -> dict:
     base = {
-        "run_ts": RUN_TS,
+        "run_ts": ANCHOR_TS,
         "session_id": "sess_test_cloud",
+        "session_finished_at": ANCHOR_ISO,
         "credits": 1.11,
         "status": "completed",
         "summary": "one proposal from a fresh 30m bar",
-        "bars": {"SPY": {"time_key": BAR_KEY, "close": 739.9, "age_seconds": 90}},
+        "bars": {"SPY": {"time_key": "2026-11-17 12:00:00", "close": 739.9}},
         "proposals": [
             {
                 "symbol": "SPY",
                 "side": "long",
                 "strategy": "A",
                 "price": 739.9,
-                "data_age_seconds": 90,
                 "rationale": "close above upper band",
                 "confidence": "medium",
             }
@@ -47,12 +53,10 @@ def test_cloud_run_is_persisted_with_source_and_no_orders():
     result = mi.ingest_cloud(_payload())
     assert result["status"] == "ingested"
     assert result["source"] == "qca-pull"
-    assert result["run_id"] == f"cloud_mi_{RUN_TS}"
+    assert result["run_id"] == f"cloud_mi_{ANCHOR_TS}"
     with session() as conn:
         run = conn.execute("SELECT * FROM agent_runs WHERE id=?", (result["run_id"],)).fetchone()
-        decision = conn.execute(
-            "SELECT * FROM decisions WHERE kind=?", (mi.CLOUD_DECISION_KIND,)
-        ).fetchone()
+        decision = conn.execute("SELECT * FROM decisions WHERE kind=?", (mi.CLOUD_DECISION_KIND,)).fetchone()
         orders = conn.execute("SELECT COUNT(*) AS n FROM paper_orders").fetchone()
         fills = conn.execute("SELECT COUNT(*) AS n FROM execution_fills").fetchone()
     assert run["source"] == "qca-pull"
@@ -70,22 +74,96 @@ def test_cloud_ingest_is_idempotent():
     assert second["status"] == "duplicate"
     with session() as conn:
         runs = conn.execute("SELECT COUNT(*) AS n FROM agent_runs WHERE id=?", (first["run_id"],)).fetchone()
-        decisions = conn.execute(
-            "SELECT COUNT(*) AS n FROM decisions WHERE kind=?", (mi.CLOUD_DECISION_KIND,)
-        ).fetchone()
+        decisions = conn.execute("SELECT COUNT(*) AS n FROM decisions WHERE kind=?", (mi.CLOUD_DECISION_KIND,)).fetchone()
     assert runs["n"] == 1
     assert decisions["n"] == 1
 
 
-def test_cloud_stale_proposal_is_rejected_not_relabelled():
+def test_agent_reported_age_is_ignored_and_recomputed():
     payload = _payload()
-    payload["proposals"][0]["data_age_seconds"] = 7200
+    payload["proposals"][0]["data_age_seconds"] = 5  # claim: fresh
+    payload["bars"]["SPY"] = {"time_key": "2026-11-17 10:00:00", "close": 739.9}  # bar is 2h old
     result = mi.ingest_cloud(payload)
     assert result["proposals"] == 0
     assert result["rejected"] == 1
     with session() as conn:
         row = conn.execute("SELECT meta_json FROM agent_runs WHERE id=?", (result["run_id"],)).fetchone()
     assert '"reason": "stale"' in row["meta_json"]
+    assert '"age_seconds": 7290' in row["meta_json"]
+
+
+def test_fresh_bar_records_computed_age_and_reported_drift():
+    payload = _payload()
+    payload["proposals"][0]["data_age_seconds"] = 300
+    result = mi.ingest_cloud(payload)
+    assert result["proposals"] == 1
+    with session() as conn:
+        row = conn.execute("SELECT meta_json FROM agent_runs WHERE id=?", (result["run_id"],)).fetchone()
+    assert '"data_age_seconds": 90' in row["meta_json"]
+    assert '"reported_age_seconds": 300' in row["meta_json"]
+    assert "agent reported 300s; recomputed 90s" in row["meta_json"]
+
+
+def test_missing_bar_time_is_rejected():
+    payload = _payload(bars={})
+    result = mi.ingest_cloud(payload)
+    assert result["proposals"] == 0
+    with session() as conn:
+        row = conn.execute("SELECT meta_json FROM agent_runs WHERE id=?", (result["run_id"],)).fetchone()
+    assert "missing_bar_time" in row["meta_json"]
+
+
+def test_malformed_bar_time_is_rejected():
+    payload = _payload(bars={"SPY": {"time_key": "17/11/2026 12:00", "close": 739.9}})
+    result = mi.ingest_cloud(payload)
+    assert result["proposals"] == 0
+    with session() as conn:
+        row = conn.execute("SELECT meta_json FROM agent_runs WHERE id=?", (result["run_id"],)).fetchone()
+    assert "malformed_bar_time" in row["meta_json"]
+
+
+def test_future_dated_bar_is_rejected():
+    payload = _payload(bars={"SPY": {"time_key": "2026-11-17 13:00:00", "close": 739.9}})
+    result = mi.ingest_cloud(payload)
+    assert result["proposals"] == 0
+    with session() as conn:
+        row = conn.execute("SELECT meta_json FROM agent_runs WHERE id=?", (result["run_id"],)).fetchone()
+    assert "future_dated" in row["meta_json"]
+
+
+def test_misaligned_bar_is_rejected():
+    payload = _payload(bars={"SPY": {"time_key": "2026-11-17 12:15:00", "close": 739.9}})
+    result = mi.ingest_cloud(payload)
+    assert result["proposals"] == 0
+    with session() as conn:
+        row = conn.execute("SELECT meta_json FROM agent_runs WHERE id=?", (result["run_id"],)).fetchone()
+    assert "misaligned_bar" in row["meta_json"]
+
+
+def test_millisecond_time_key_is_accepted():
+    payload = _payload(bars={"SPY": {"time_key": BAR_TS * 1000, "close": 739.9}})
+    result = mi.ingest_cloud(payload)
+    assert result["proposals"] == 1
+
+
+def test_non_strategy_a_proposal_is_not_actionable():
+    payload = _payload()
+    payload["proposals"][0]["strategy"] = "B"
+    result = mi.ingest_cloud(payload)
+    assert result["proposals"] == 0
+    with session() as conn:
+        row = conn.execute("SELECT meta_json FROM agent_runs WHERE id=?", (result["run_id"],)).fetchone()
+    assert "strategy_not_actionable" in row["meta_json"]
+
+
+def test_band_inconsistent_proposal_is_rejected():
+    payload = _payload()
+    payload["proposals"][0].update({"band_upper": 800.0, "band_lower": 700.0})  # long but below upper
+    result = mi.ingest_cloud(payload)
+    assert result["proposals"] == 0
+    with session() as conn:
+        row = conn.execute("SELECT meta_json FROM agent_runs WHERE id=?", (result["run_id"],)).fetchone()
+    assert "band_inconsistent" in row["meta_json"]
 
 
 def test_cloud_proposal_drops_routing_fields():
@@ -113,13 +191,17 @@ def test_run_ts_is_required():
         mi.ingest_cloud({"proposals": []})
 
 
+def test_platform_event_time_is_required():
+    with pytest.raises(ValueError, match="session_finished_at"):
+        mi.ingest_cloud({"run_ts": ANCHOR_TS, "proposals": []})
+
+
 def test_platform_event_time_overrides_cloud_claim():
-    payload = _payload(run_ts="2026-11-17T14:00:00Z", session_finished_at="2026-11-17T12:57:48Z")
+    payload = _payload(run_ts="2026-11-17T14:00:00Z", session_finished_at=ANCHOR_ISO)
     result = mi.ingest_cloud(payload)
-    assert result["run_id"] == "cloud_mi_1794920268"
+    assert result["run_id"] == f"cloud_mi_{ANCHOR_TS}"
     with session() as conn:
-        row = conn.execute("SELECT started_at, meta_json FROM agent_runs WHERE id=?", (result["run_id"],)).fetchone()
-    assert row["started_at"].startswith("2026-11-17T12:57:48")
+        row = conn.execute("SELECT meta_json FROM agent_runs WHERE id=?", (result["run_id"],)).fetchone()
     assert "differs from platform event time" in row["meta_json"]
 
 

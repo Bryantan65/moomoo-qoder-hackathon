@@ -696,3 +696,35 @@ approval, CLI re-login, order authorization).
    payload (cron `1,31 10-16 * * 1-5` ET, `max_concurrent_runs=1`, `max_attempts=1`, stop 2026-11-27 16:30 ET). Still
    blocked on a forward template and identity, and the honest cost is ~228 credits/day (~1,800 total), pending approval.
 7. **Tests.** `python -m pytest tests -q` → **150 passed** (8 new ingest tests); `npx tsc -b` clean.
+
+## Session 15 — Cost review, independent freshness, guarded schedule
+
+1. **Cost review (measured).** The 2026-11-17 demo run cost 17.51 credits (6.14 model + MCP calls); the verification run
+   was 1.11 model-only. The full cloud grid (85 runs, 18–27 Nov) would cost **≈1,488 credits** (~228/day). A hybrid —
+   local Python `signal_runner` every 30 minutes plus three cloud Market Intelligence passes per day (10:15, 13:15,
+   15:45 ET) plus a daily decision audit — costs **≈525 cloud credits** and keeps the cloud path exercised end to end.
+   Recommendation recorded in `docs/cloud-schedule.md`: hybrid. Signals stay local and deterministic; cloud supplies
+   independent intelligence and auditing.
+2. **Local pull automation paused.** Task `59b4a954-8e0d-4a0d-a7ef-ae43817f2121` (cron `6,36 10-16 * * 1-5` ET,
+   Full Access, 14 local agent runs/day) consumes local model credits per run; the cron tool does not expose a per-run
+   credit figure. It was disabled (`enabled=false`, `pauseReason=manual`, `nextRunAt=null`) pending approval. The
+   `/api/agents` scheduling block reports `paused (manual)` and the dashboard shows it.
+3. **Independent freshness validation.** `market_intelligence._bar_epoch()` resolves the bar timestamp from the payload
+   (epoch s/ms, numeric strings, ET datetime strings) and `_normalize_cloud_proposal()` recomputes
+   `data_age_seconds = platform_event_epoch − bar_ts`. The agent's own `data_age_seconds` is stored only as
+   `reported_age_seconds`, with an `age_note` when they differ by more than 60 s. Rejections: `missing_bar_time`,
+   `malformed_bar_time`, `misaligned_bar` (30-minute grid), `future_dated` (bar after the anchor + 60 s), `stale`
+   (age > 2700 s), `strategy_not_actionable`, `invalid_side`, `band_inconsistent`, `outside_universe`. Alignment is
+   checked before future-dating so a mid-bar payload is reported as misaligned. Ingest requires `session_finished_at`:
+   without a verified platform event time it refuses the payload outright.
+4. **No bypass path.** Ingest strips routing fields (`qty`, `order_type`, `limit_price`, `ticket`, `order_id`, `acc_id`),
+   stores `status=proposed_not_routed`, never imports `execution`, and `paper_orders`/`execution_fills` stay untouched
+   (pinned by tests). Proposals still have to pass `risk.py` like any other intent; there is no cloud-to-ticket path.
+5. **Schedule grid fixed.** `backend/app/cloud_schedule.py` computes 85 runs (13 regular, 7 on the 27 Nov early close,
+   none on weekends or 26 Nov Thanksgiving). Each holiday-separated segment uses **two cron lines** — `1,31 10-15` and
+   `1 16` (or `1,31 10-12` and `1 13`) — because a single `1,31 10-16` line would also fire at 16:31/13:31 where no bar
+   closes. `max_concurrent_runs=1`, `max_attempts=1`, stop windows end one minute after the last intended run.
+   `tests/test_cloud_schedule.py` simulates every cron minute inside each window and asserts the fires equal the grid
+   exactly. No schedule was created; the plan is surfaced by `GET /api/agents` as `prepared_disabled`.
+6. **Tests and checks.** `python -m pytest tests -q` → **166 passed**; `npx tsc -b` clean; Agent Operations verified in
+   the browser (prepared/disabled state, 85 runs, 17.51 credits/run, paused automation). No orders, no account calls.
