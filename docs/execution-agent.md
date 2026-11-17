@@ -33,6 +33,13 @@ dry-run reads `GET /api/execution/tickets` instead and lists what a live run wou
 
 No credential is written to the repository, the transcript or a report file.
 
+Caveat observed 2026-11-17: a vault `environment_variable` credential is not hidden from the control plane. Creating a
+session returns the injected pair in cleartext in the session record's `environment_variables`, so the dashboard
+password must be treated as exposed to anyone who can read session records, and rotated after any probe that materialises
+it. The Qoder console's Add-credential dialog offers only Static Bearer and MCP OAuth; the pair was created through
+`POST /api/v1/cloud/vaults/{vault_id}/credentials` with `{"auth":{"type":"environment_variable", "secret_name": ...,
+"secret_value": ...}}`.
+
 ## Reachability check (PR #5 point 5)
 
 From a Qoder Cloud run, over HTTPS through Caddy:
@@ -77,20 +84,22 @@ The projection uses the measured mean and the remaining competition trading days
 | `GET /healthz` (no credentials) | Windows workstation, 2026-11-18 | `200`, body `ok` | 32 ms |
 | `GET /api/execution/tickets` (no credentials) | Windows workstation | `401`, empty body, Caddy `Basic realm="restricted"` | 34 ms |
 | `GET /api/health` (no credentials) | Windows workstation | `401` | 29 ms |
-| Cloud probe (healthz + tickets with `X-Agent-Token: test`) | Qoder Cloud session | **not run** | — |
+| `GET /healthz` (no credentials) | Qoder Cloud session `sess_00vsltmnkp0qp0jt9w0h`, 2026-11-17 18:40 UTC | `200`, body `ok` | 57 ms |
+| `GET /healthz` (basic auth from vault) | same cloud session | `200`, body `ok` | 52 ms |
+| `GET /api/execution/tickets` (basic auth + `X-Agent-Token: test`) | same cloud session | `404`, body `{"detail":"Not Found"}` | 58 ms |
 
-The cloud probe did not run: the vault holds only the moomoo credential, so `DESK_BASIC_USER` and
-`DESK_BASIC_PASSWORD` are unset in every session and all three dry runs reported `basic_auth_vars: missing`.
+All three cloud calls returned curl exit 0 with empty stderr, so the workspace environment's empty `allowed_hosts`
+does not block egress to the desk.
 
-What the probes prove: the desk is reachable over HTTPS and Caddy answers `200` for `/healthz` while every other path
-without credentials gets `401` from Caddy itself. What they do not prove: pass-through to FastAPI, which needs one
-authenticated call.
+What the probes prove: the desk is reachable over HTTPS from a Qoder Cloud session, and an authenticated request
+passes Caddy and reaches FastAPI — the `404` carries FastAPI's JSON error shape, whereas Caddy answers `401` with an
+empty body when credentials are missing. What they do not prove: the `503` in PR #5 point 5, because the deployed
+build has no `/api/execution/tickets` route.
 
-That authenticated call would not return the expected `503` yet. `origin/main` (the deployed branch) registers
+That `404` is the deployment gap, not a credential problem. `origin/main` (the deployed branch) registers
 `/api/execution/agent-state` and `/api/execution/report` only; `/api/execution/tickets` exists only on
-`origin/auto-execution`, and no deployment of that branch is recorded in `IMPLEMENTATION_LOG.md` Session 22. Until the
-branch is deployed, an authenticated `GET /api/execution/tickets` answers `404`. To get the `503` in PR #5 point 5, the
-deployed app must run the `auto-execution` build with `EXECUTION_AGENT_TOKEN` unset.
+`origin/auto-execution`, and no deployment of that branch is recorded in `IMPLEMENTATION_LOG.md` Session 22. To get the
+`503` in PR #5 point 5, the deployed app must run the `auto-execution` build with `EXECUTION_AGENT_TOKEN` unset.
 
 ### Credits per run
 

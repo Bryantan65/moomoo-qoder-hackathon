@@ -985,13 +985,14 @@ Scope: the Qoder side of PR #5. No server change, no order, no schedule. Branch 
    lapsed lease is `unknown` exposure. It reads `GET /api/execution/tickets` and records `would_place` instead. Every
    run ends with `dry_run` and `orders_placed: 0` in its JSON output.
 3. **Reachability (PR #5 point 5).** Local probes, no credentials: `/healthz` `200` in 32 ms; `/api/execution/tickets`
-   `401` in 34 ms with the Caddy Basic challenge; `/api/health` `401` in 29 ms. The desk is reachable and Caddy gates
-   the API, but pass-through to FastAPI is still unproven. The cloud probe could not run: the Qoder vault has only the
-   moomoo credential, so `DESK_BASIC_USER`/`DESK_BASIC_PASSWORD` are unset and all three dry runs reported
-   `basic_auth_vars: missing`. Separately, the deployed branch (`origin/main`) registers `agent-state` and `report` only;
-   `/api/execution/tickets` exists only on `auto-execution`, so an authenticated call answers `404` until that branch is
-   deployed with `EXECUTION_AGENT_TOKEN` unset. Getting the expected `503` therefore needs both the vault credential and
-   the `auto-execution` build live.
+   `401` in 34 ms with the Caddy Basic challenge; `/api/health` `401` in 29 ms. Cloud probe once the owner added the vault
+   pair (session `sess_00vsltmnkp0qp0jt9w0h`, 2026-11-17 18:40 UTC, agent v4 dry-run, one run, 0.18 credits):
+   `/healthz` no auth `200` in 57 ms; `/healthz` with basic auth `200` in 52 ms; `/api/execution/tickets` with basic
+   auth plus `X-Agent-Token: test` `404` in 58 ms with body `{"detail":"Not Found"}`; all three curl exit 0, empty
+   stderr. The `404` carries FastAPI's JSON error shape, so the authenticated call passed Caddy and reached FastAPI —
+   pass-through is proven. It is not the expected `503`: the deployed branch (`origin/main`) registers `agent-state`
+   and `report` only; `/api/execution/tickets` exists only on `auto-execution`. The `503` in PR #5 point 5 needs that
+   branch deployed with `EXECUTION_AGENT_TOKEN` unset.
 4. **Credits.** Three manual dry runs, agent v4, fast model, vault attached, `EXECUTION_DRY_RUN=1`: 0.62 credits
    (credential check only, early exit, 3.1 s), 11.64 and 10.27 (presence check plus six MCP reads, 22.3 s and 18.6 s).
    Mean 7.51; full-scope mean 10.96. MCP reads worked from the cloud and returned the competition account flat at
@@ -1002,9 +1003,12 @@ Scope: the Qoder side of PR #5. No server change, no order, no schedule. Branch 
    about 164 credits/day, 1,151 for the window (range 1,078–1,222). This is roughly ten times a Market Intelligence run
    (1.11) because of the long system prompt and six MCP results in context. No schedule was created; a paid schedule
    needs the owner's written approval.
-6. **Still blocked.** (a) The owner adds `DESK_BASIC_USER`/`DESK_BASIC_PASSWORD` as environment-variable credentials in
-   the Qoder vault; no tool can create them. (b) The environment's `allowed_hosts` is empty and the environment API has no
-   networking field to change, so the cloud HTTP legs are untested even with credentials present. (c) `auto-execution`
-   must be deployed before the `503` is observable.
+6. **Remaining blockers.** (a) `auto-execution` must be deployed before the `503` is observable; nothing else about the
+   reachability path is now missing. (b) Egress was expected to fail on the environment's empty `allowed_hosts`; it does
+   not, and the environment API has no networking field anyway. (c) Credential handling: the console's Add dialog offers
+   only Static Bearer and MCP OAuth, so the pair was created through
+   `POST /api/v1/cloud/vaults/{vault_id}/credentials` with an `environment_variable` auth object. Creating a session
+   then returns the injected pair in cleartext in the session record's `environment_variables`, so the dashboard password
+   is visible to anyone who can read session records and must be rotated now that a probe has materialised it.
 7. **No code touched.** Docs only; the 221 backend tests and `tsc -b` from Session 22 are unchanged. No order tool was
    called in any run, and account `5825020` was not read.
