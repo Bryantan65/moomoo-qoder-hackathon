@@ -22,7 +22,20 @@
     "allow_order_submission": false,
     "require_human_approval": true,
     "automation_enabled": false,
-    "adapter": "mcp_ticket"
+    "adapter": "mcp_ticket",
+    "limits": {
+      "symbol_budget": 0.1,
+      "gross_budget": 0.3,
+      "note": "owner starter budgets 2026-11-18; config can only tighten execution.EXECUTION_LIMITS"
+    },
+    "dispatch": {
+      "ticket_ttl_seconds": 600,
+      "claim_lease_seconds": 240,
+      "agent_state_max_age_seconds": 180,
+      "history_grace_seconds": 60,
+      "flatten_lead_minutes": 20,
+      "flatten_step_minutes": 5
+    }
   },
   "prior_test_account": {
     "account_id": "5825020",

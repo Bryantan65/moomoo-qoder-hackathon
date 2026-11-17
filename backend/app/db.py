@@ -385,6 +385,11 @@ def init_db(path: Path | None = None) -> None:
             ("avg_fill_price", "REAL"),
             ("error", "TEXT"),
             ("submitted_at", "TEXT"),
+            # MCP ticket dispatch (UTC ISO timestamps; see execution.py ticket lifecycle)
+            ("ticket_expires_at", "TEXT"),
+            ("claimed_by", "TEXT"),
+            ("claimed_at", "TEXT"),
+            ("lease_expires_at", "TEXT"),
         ):
             if column not in order_columns:
                 conn.execute(f"ALTER TABLE paper_orders ADD COLUMN {column} {ddl}")

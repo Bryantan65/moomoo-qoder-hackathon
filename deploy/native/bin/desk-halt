@@ -1,0 +1,12 @@
+#!/bin/sh
+# Rollback step 1: stop NEW exposure immediately, keep exposure-reducing exits flowing.
+# Engages the deterministic kill switch through the local API (control token read server-side).
+# Entries: refused by risk.py and withdrawn at claim. Exits and the pre-close flatten: still allowed.
+# Usage: desk-halt "reason"      (release: desk-halt --release "reason")
+set -eu
+ENGAGED=true; [ "${1:-}" = "--release" ] && { ENGAGED=false; shift; }
+REASON=${1:-"manual halt via desk-halt"}
+sudo sh -c '. /etc/trading-desk/desk.env; curl -fsS -m 10 -X POST http://127.0.0.1:8000/api/risk/kill-switch \
+  -H "Content-Type: application/json" -H "X-Control-Token: $CONTROL_TOKEN" \
+  -d "{\"engaged\": '"$ENGAGED"', \"reason\": \"'"$(printf %s "$REASON" | tr -d '"\\')"'\"}"'
+echo

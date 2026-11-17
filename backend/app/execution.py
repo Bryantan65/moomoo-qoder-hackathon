@@ -5,7 +5,7 @@ import math
 import threading
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
@@ -32,10 +32,56 @@ EXECUTION_LIMITS = {
     "max_orders_per_day": 200,
 }
 
-OPEN_STATUSES = ("pending", "submitted", "partially_filled", "approved_pending_dispatch", "unknown")
-# Only tickets that passed the gate and were prepared for the agent may accept a broker report.
-REPORTABLE_STATUSES = {"pending", "unknown", "submitted", "partially_filled", "filled"}
+# Ticket lifecycle (MCP dispatch):
+#   awaiting_approval --approve--> approved_pending_dispatch --claim--> dispatching --report--> submitted |
+#   partially_filled | filled | rejected | failed | unknown.
+#   Unclaimed tickets past their TTL become `expired` (never sent). A claim whose lease runs out without a report
+#   becomes `unknown`: the order may or may not exist, so only broker history can resolve it (`not_submitted` or a
+#   matched broker status). Nothing is ever re-dispatched blindly; a later bar or flatten slot uses a new key.
+OPEN_STATUSES = (
+    "pending",
+    "submitted",
+    "partially_filled",
+    "awaiting_approval",
+    "approved_pending_dispatch",
+    "dispatching",
+    "unknown",
+)
+UNCLAIMED_STATUSES = ("awaiting_approval", "approved_pending_dispatch")
+# Only tickets that passed the gate and were claimed by the agent (or legacy direct submits) accept a broker report.
+REPORTABLE_STATUSES = {"pending", "dispatching", "unknown", "submitted", "partially_filled", "filled"}
 REPORT_STATUSES = {"filled", "partially_filled", "submitted", "rejected", "failed", "unknown"}
+
+# Operational timing for the ticket path. Overridable (tighten or loosen within reason) in
+# config/trading.json -> execution.dispatch; risk limits are not configured here.
+DISPATCH_DEFAULTS = {
+    "ticket_ttl_seconds": 600,             # an unclaimed ticket older than this is expired, never sent
+    "claim_lease_seconds": 240,            # the agent must report within this window after claiming
+    "agent_state_max_age_seconds": 180,    # broker facts older than this cannot create or release tickets
+    "history_grace_seconds": 60,           # order history must postdate a lapsed lease by this much
+    "flatten_lead_minutes": 20,            # flatten window starts this long before the regular close
+    "flatten_step_minutes": 5,             # one flatten attempt key per step inside the window
+}
+
+
+def _utc_iso(moment: datetime | None = None) -> str:
+    """UTC ISO-8601 so stored deadlines compare correctly as strings."""
+    return (moment or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
+
+
+def dispatch_setting(key: str) -> float:
+    configured = (settings.raw.get("execution") or {}).get("dispatch") or {}
+    return float(configured.get(key, DISPATCH_DEFAULTS[key]))
+
+
+def execution_limits() -> dict[str, float]:
+    """Static limits with the configured starter budgets. Config can only tighten the budgets."""
+    configured = (settings.raw.get("execution") or {}).get("limits") or {}
+    limits = dict(EXECUTION_LIMITS)
+    for key in ("symbol_budget", "gross_budget"):
+        if key in configured:
+            limits[key] = min(EXECUTION_LIMITS[key], float(configured[key]))
+    return limits
 _LOCK = threading.RLock()
 _SYMBOL_LOCKS: dict[str, threading.Lock] = defaultdict(threading.Lock)
 
@@ -205,6 +251,20 @@ class McpTicketBroker:
     """
 
     name = "mcp_ticket"
+    dispatch = "ticket"
+
+    def state_age_seconds(self, now: datetime | None = None) -> float | None:
+        """Age of the oldest broker fact the engine relies on (account, cash, positions)."""
+        stamps = [_state_updated(key) for key in ("execution.account", "execution.cash", "execution.broker_positions")]
+        if any(stamp is None for stamp in stamps):
+            return None
+        oldest = min(stamps)  # type: ignore[type-var]
+        current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+        return max(0.0, (current - oldest).total_seconds())
+
+    def order_history_meta(self) -> dict | None:
+        raw = _state("execution.broker_orders_meta")
+        return json.loads(raw) if raw else None
 
     def account(self) -> dict:
         state = _state("execution.account")
@@ -233,7 +293,7 @@ class McpTicketBroker:
         return _to_float(json.loads(state).get(symbol))
 
     def submit(self, payload: dict) -> dict:
-        # Never called: the engine only marks tickets for the agent when automation is enabled.
+        # Never called: with `dispatch = "ticket"` the engine stores tickets for the agent instead.
         raise BrokerUnavailable("MCP tickets are dispatched by the Qoder execution agent, not the backend process")
 
 
@@ -244,6 +304,44 @@ def _state(key: str) -> str | None:
     with session() as conn:
         row = conn.execute("SELECT value FROM system_state WHERE key=?", (key,)).fetchone()
     return row["value"] if row else None
+
+
+def _state_updated(key: str) -> datetime | None:
+    with session() as conn:
+        row = conn.execute("SELECT updated_at FROM system_state WHERE key=?", (key,)).fetchone()
+    if not row or not row["updated_at"]:
+        return None
+    stamp = datetime.fromisoformat(row["updated_at"])
+    return (stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
+
+
+def _open_tickets(exclude: str | None = None) -> list[dict]:
+    placeholders = ",".join("?" for _ in OPEN_STATUSES)
+    with session() as conn:
+        rows = conn.execute(
+            f"SELECT * FROM paper_orders WHERE status IN ({placeholders}) ORDER BY id", OPEN_STATUSES
+        ).fetchall()
+    return [dict(row) for row in rows if row["idempotency"] != exclude]
+
+
+def _pending_legs(exclude: str | None = None) -> dict[str, dict[str, float]]:
+    """Unfilled remainder of every open ticket per symbol, split into buy and sell legs.
+
+    `unknown` and `dispatching` count in full: until broker history says otherwise the order may exist.
+    """
+    legs: dict[str, dict[str, float]] = defaultdict(lambda: {"buy": 0.0, "sell": 0.0})
+    for row in _open_tickets(exclude):
+        remaining = max(0.0, float(row["qty"] or 0.0) - float(row.get("filled_qty") or 0.0))
+        if remaining > 0:
+            legs[row["symbol"]][row["side"]] += remaining
+    return legs
+
+
+def _worst_case_qty(position: float, legs: dict[str, float], signed_add: float = 0.0) -> float:
+    """Largest absolute position reachable if any subset of the pending legs fills, plus this order."""
+    longest = position + legs.get("buy", 0.0) + max(signed_add, 0.0)
+    shortest = position - legs.get("sell", 0.0) + min(signed_add, 0.0)
+    return max(abs(longest), abs(shortest))
 
 
 def _set_state(key: str, value: Any) -> None:
@@ -310,11 +408,32 @@ def _orders_today(now: datetime | None = None) -> int:
     return int(row[0]) if row else 0
 
 
-def _open_keys() -> set[str]:
+def _open_keys(exclude: str | None = None) -> set[str]:
     placeholders = ",".join("?" for _ in OPEN_STATUSES)
     with session() as conn:
         rows = conn.execute(f"SELECT idempotency FROM paper_orders WHERE status IN ({placeholders})", OPEN_STATUSES).fetchall()
-    return {row["idempotency"] for row in rows}
+    return {row["idempotency"] for row in rows if row["idempotency"] != exclude}
+
+
+def flatten_window(now: datetime) -> dict:
+    """The pre-close window in which exposure is flattened and new entries are refused.
+
+    Anchored on the calendar's regular close (16:00, or 13:00 on early closes), never a fixed clock time.
+    """
+    now = _ny_today(now)
+    calendar = market_calendar.session_for(now)
+    lead = timedelta(minutes=dispatch_setting("flatten_lead_minutes"))
+    step = timedelta(minutes=dispatch_setting("flatten_step_minutes"))
+    start = calendar.rth_close - lead
+    active = calendar.trading_day and calendar.calendar_known and start <= now < calendar.rth_close
+    slot = int((now - start) / step) if active else None
+    return {
+        "active": active,
+        "start": start.isoformat(),
+        "close": calendar.rth_close.isoformat(),
+        "slot": slot,
+        "early_close": calendar.early_close,
+    }
 
 
 def latest_quote(symbol: str) -> tuple[int | None, float | None]:
@@ -394,14 +513,34 @@ class ExecutionEngine:
         positions = self.broker.positions()
         return positions.get(symbol, {"qty": 0.0, "avg_price": 0.0})
 
-    def evaluate(self, intent: Intent, *, now: datetime | None = None, require_heartbeat: bool = False) -> dict:
+    def evaluate(
+        self,
+        intent: Intent,
+        *,
+        now: datetime | None = None,
+        require_heartbeat: bool = False,
+        exclude_idempotency: str | None = None,
+    ) -> dict:
+        """Deterministic pre-trade evaluation. `exclude_idempotency` re-checks an existing ticket against
+        everything except itself (claim-time re-validation)."""
         now = _ny_today(now)
         checks: list[dict[str, Any]] = []
         preflight = self.preflight()
         checks.extend(preflight["checks"])
+        limits = execution_limits()
 
         def check(rule: str, passed: bool, detail: str) -> None:
             checks.append({"rule": rule, "passed": bool(passed), "detail": detail})
+
+        state_age = getattr(self.broker, "state_age_seconds", None)
+        if callable(state_age):
+            age_s = state_age(now)
+            max_age = dispatch_setting("agent_state_max_age_seconds")
+            check(
+                "broker_state_fresh",
+                age_s is not None and age_s <= max_age,
+                f"agent-reported broker state age {'none' if age_s is None else f'{age_s:.0f}s'} (limit {max_age:.0f}s)",
+            )
 
         try:
             cash = self.broker.cash()
@@ -433,7 +572,7 @@ class ExecutionEngine:
             is_market_open=None if calendar.accepting_orders else False,
             now=now,
             kill_switch=risk.kill_switch_engaged(),
-            open_idempotency_keys=_open_keys(),
+            open_idempotency_keys=_open_keys(exclude=exclude_idempotency),
             orders_today=_orders_today(now),
             session=calendar.to_dict(),
             extended_hours=False,
@@ -469,12 +608,43 @@ class ExecutionEngine:
         else:
             check("stale_price", False, f"{intent.symbol}: no 30m bar to validate price against")
 
-        weight = abs(projected) * price / equity if equity > 0 else float("inf")
+        # Budgets use the worst case over broker positions plus every unfilled open ticket, so queued or
+        # in-flight orders cannot stack past the cap. Exposure-reducing orders are never blocked by a budget.
+        legs = _pending_legs(exclude=exclude_idempotency)
+        worst = _worst_case_qty(existing, legs.get(intent.symbol, {}), signed)
+        weight = worst * price / equity if equity > 0 else float("inf")
         check(
             "execution_symbol_budget",
-            weight < EXECUTION_LIMITS["symbol_budget"],
-            f"{intent.symbol} projected weight {weight:.2%} (budget <{EXECUTION_LIMITS['symbol_budget']:.0%})",
+            reduces or weight < limits["symbol_budget"],
+            f"{intent.symbol} worst-case weight incl. pending {weight:.2%} (budget <{limits['symbol_budget']:.0%})"
+            + ("; exposure-reducing order exempt" if reduces else ""),
         )
+        gross_mv = 0.0
+        for symbol in sorted(set(positions) | set(legs) | {intent.symbol}):
+            held = float(positions.get(symbol, {}).get("qty") or 0.0)
+            add = signed if symbol == intent.symbol else 0.0
+            sym_price = price if symbol == intent.symbol else (latest_quote(symbol)[1] or float(positions.get(symbol, {}).get("avg_price") or 0.0))
+            gross_mv += _worst_case_qty(held, legs.get(symbol, {}), add) * sym_price
+        gross = gross_mv / equity if equity > 0 else float("inf")
+        check(
+            "execution_gross_budget",
+            reduces or gross <= limits["gross_budget"] + 1e-9,
+            f"worst-case gross incl. pending {gross:.2%} (budget {limits['gross_budget']:.0%})"
+            + ("; exposure-reducing order exempt" if reduces else ""),
+        )
+        same_symbol = [row["idempotency"] for row in _open_tickets(exclude=exclude_idempotency) if row["symbol"] == intent.symbol]
+        check(
+            "symbol_ticket_open",
+            not same_symbol,
+            f"{intent.symbol}: open ticket(s) {', '.join(same_symbol)} must resolve first" if same_symbol else "no other open ticket",
+        )
+        window = flatten_window(now)
+        if entry and window["active"]:
+            check(
+                "flatten_window_entries",
+                False,
+                f"new exposure is blocked from {window['start'][11:16]} ET (flatten window before the {window['close'][11:16]} ET close)",
+            )
 
         strategy_ok, strategy_detail = market_calendar.strategy_allows_phase(intent.strategy, phase)
         check(
@@ -550,6 +720,14 @@ class ExecutionEngine:
                 self._decision(intent, "BLOCKED-DISABLED", evaluation, order)
                 return {"status": "blocked_disabled", "order": order, "evaluation": evaluation}
 
+            if getattr(self.broker, "dispatch", None) == "ticket":
+                # The backend never sends: it stores a ticket the MCP agent must claim, place once and report.
+                status = "awaiting_approval" if settings.require_human_approval else "approved_pending_dispatch"
+                expires = _ny_today(now) + timedelta(seconds=dispatch_setting("ticket_ttl_seconds"))
+                order = self._store_order(intent, status, ticket_expires_at=_utc_iso(expires))
+                self._decision(intent, "AWAITING-APPROVAL" if status == "awaiting_approval" else "APPROVED-TICKET", evaluation, order)
+                return {"status": status, "order": order, "evaluation": evaluation}
+
             payload = self._payload(intent)
             order = self._store_order(intent, "pending", payload_json=payload)
             try:
@@ -607,15 +785,23 @@ class ExecutionEngine:
             row = conn.execute("SELECT * FROM paper_orders WHERE idempotency=?", (idempotency,)).fetchone()
         return dict(row) if row else None
 
-    def _store_order(self, intent: Intent, status: str, *, error: str | None = None, payload_json: dict | None = None) -> dict:
+    def _store_order(
+        self,
+        intent: Intent,
+        status: str,
+        *,
+        error: str | None = None,
+        payload_json: dict | None = None,
+        ticket_expires_at: str | None = None,
+    ) -> dict:
         payload = payload_json or self._payload(intent)
         now = _iso_now()
         with session() as conn:
             try:
                 conn.execute(
                     "INSERT INTO paper_orders(idempotency, strategy, symbol, side, qty, order_type, limit_price, status, "
-                    "request_json, response_json, created_at, updated_at, account_id, error) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "request_json, response_json, created_at, updated_at, account_id, error, ticket_expires_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         intent.idempotency,
                         intent.strategy,
@@ -631,6 +817,7 @@ class ExecutionEngine:
                         now,
                         self.account_id,
                         error,
+                        ticket_expires_at,
                     ),
                 )
             except Exception:
@@ -642,7 +829,20 @@ class ExecutionEngine:
         return dict(row)
 
     def _update_order(self, idempotency: str, **fields: Any) -> dict:
-        allowed = {"status", "broker_order_id", "broker_status", "filled_qty", "avg_fill_price", "error", "submitted_at", "response_json"}
+        allowed = {
+            "status",
+            "broker_order_id",
+            "broker_status",
+            "filled_qty",
+            "avg_fill_price",
+            "error",
+            "submitted_at",
+            "response_json",
+            "ticket_expires_at",
+            "claimed_by",
+            "claimed_at",
+            "lease_expires_at",
+        }
         updates = {key: value for key, value in fields.items() if key in allowed}
         if fields.get("response_json") is not None:
             updates["response_json"] = json.dumps(fields["response_json"])
@@ -712,6 +912,7 @@ class ExecutionEngine:
                 avg_fill_price=match.get("avg_price"),
             )
             resolved.append({"idempotency": order["idempotency"], "status": status, "filled_qty": new_filled})
+        resolved.extend(self._resolve_absent_unknowns())
         ledger = _ledger_positions(self.account_id)
         mismatches: list[dict[str, Any]] = []
         if broker_ok:
@@ -744,9 +945,37 @@ class ExecutionEngine:
     def _unresolved_orders(self) -> list[dict]:
         with session() as conn:
             rows = conn.execute(
-                "SELECT * FROM paper_orders WHERE status='unknown' OR broker_status='working' ORDER BY id"
+                "SELECT * FROM paper_orders WHERE status IN ('unknown','submitted','partially_filled') "
+                "OR broker_status='working' ORDER BY id"
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def _resolve_absent_unknowns(self) -> list[dict]:
+        """An `unknown` ticket with no matching broker order becomes `not_submitted`, but only when the agent's
+        order history provably covers it: the history starts at or before the claim and was reported after the
+        lapsed lease plus a grace period. Anything weaker leaves it `unknown` (still counted as exposure)."""
+        meta_fn = getattr(self.broker, "order_history_meta", None)
+        meta = meta_fn() if callable(meta_fn) else None
+        if not meta or not meta.get("since") or not meta.get("reported_at"):
+            return []
+        since = datetime.fromisoformat(meta["since"]).astimezone(timezone.utc)
+        reported = datetime.fromisoformat(meta["reported_at"]).astimezone(timezone.utc)
+        grace = timedelta(seconds=dispatch_setting("history_grace_seconds"))
+        texts = [str(row.get("text") or "") for row in self._broker_orders()]
+        resolved: list[dict] = []
+        with session() as conn:
+            rows = conn.execute("SELECT * FROM paper_orders WHERE status='unknown' AND claimed_at IS NOT NULL").fetchall()
+        for row in rows:
+            order = dict(row)
+            if any(order["idempotency"] in text for text in texts):
+                continue
+            claimed = datetime.fromisoformat(order["claimed_at"]).astimezone(timezone.utc)
+            lease = datetime.fromisoformat(order["lease_expires_at"] or order["claimed_at"]).astimezone(timezone.utc)
+            if since <= claimed and reported >= lease + grace and float(order.get("filled_qty") or 0.0) == 0.0:
+                self._update_order(order["idempotency"], status="not_submitted", error="no broker order with this ticket id in complete order history")
+                _event(order["strategy"], "ticket_not_submitted", "info", f"{order['symbol']} {order['idempotency']}: absent from broker history")
+                resolved.append({"idempotency": order["idempotency"], "status": "not_submitted", "filled_qty": 0.0})
+        return resolved
 
     def _broker_orders(self) -> list[dict]:
         try:
@@ -757,12 +986,26 @@ class ExecutionEngine:
     def flatten_eod(self, *, now: datetime | None = None, allow_delivery: bool | None = None) -> dict:
         """Closes existing exposure only. Quantity is capped at the open position so it cannot flip."""
         now = _ny_today(now)
-        positions = self.broker.positions()
         day = now.date().isoformat()
         results: list[dict[str, Any]] = []
+        state_age = getattr(self.broker, "state_age_seconds", None)
+        if callable(state_age):
+            age_s = state_age(now)
+            if age_s is None or age_s > dispatch_setting("agent_state_max_age_seconds"):
+                _event("execution", "flatten_stale_state", "critical", f"flatten deferred: broker state age {age_s}")
+                return {"checked_at": now.isoformat(), "status": "stale_state", "results": results}
+        withdrawn = self.withdraw_unclaimed_entries(reason="flatten window")
+        window = flatten_window(now)
+        attempt = f"s{window['slot']}" if window["slot"] is not None else "late"
+        positions = self.broker.positions()
+        open_symbols = {row["symbol"] for row in _open_tickets()}
         for symbol, row in sorted(positions.items()):
             qty = float(row.get("qty") or 0.0)
             if abs(qty) < 1e-9:
+                continue
+            if symbol in open_symbols:
+                # An in-flight ticket (possibly an earlier flatten attempt) must resolve first; the next slot retries.
+                results.append({"symbol": symbol, "status": "deferred", "reason": "open ticket in flight"})
                 continue
             close_qty = math.floor(abs(qty) + 1e-9)
             if close_qty <= 0:
@@ -779,7 +1022,7 @@ class ExecutionEngine:
                 side="sell" if qty > 0 else "buy",
                 qty=close_qty,
                 price=price,
-                idempotency=f"eod-{day}-{symbol}",
+                idempotency=f"eod-{day}-{symbol}-{attempt}",
                 order_type=order_type,
                 limit_price=price if order_type == "limit" else None,
                 note="end-of-day flatten",
@@ -790,7 +1033,31 @@ class ExecutionEngine:
             if flipped:
                 _event("execution", "flatten_overshoot", "critical", f"{symbol} flattened past zero: {qty} -> {remaining}")
             results.append({"symbol": symbol, "close_qty": close_qty, "remaining": remaining, "flipped": flipped, "submit": outcome["status"]})
-        return {"checked_at": now.isoformat(), "results": results}
+        return {"checked_at": now.isoformat(), "status": "ok", "window": window, "withdrawn": withdrawn, "results": results}
+
+    def withdraw_unclaimed_entries(self, reason: str) -> list[str]:
+        """Withdraw queued tickets that would add exposure. Exits stay queued. Conditional update: a ticket
+        claimed in the meantime is left to its agent."""
+        withdrawn: list[str] = []
+        positions = {}
+        try:
+            positions = self.broker.positions()
+        except BrokerError:
+            pass
+        placeholders = ",".join("?" for _ in UNCLAIMED_STATUSES)
+        with session() as conn:
+            rows = conn.execute(f"SELECT * FROM paper_orders WHERE status IN ({placeholders})", UNCLAIMED_STATUSES).fetchall()
+            for row in rows:
+                held = float(positions.get(row["symbol"], {}).get("qty") or 0.0)
+                signed = float(row["qty"]) if row["side"] == "buy" else -float(row["qty"])
+                if abs(held + signed) > abs(held) + 1e-9:
+                    cursor = conn.execute(
+                        f"UPDATE paper_orders SET status='withdrawn', error=?, updated_at=? WHERE idempotency=? AND status IN ({placeholders})",
+                        (f"withdrawn: {reason}", _iso_now(), row["idempotency"], *UNCLAIMED_STATUSES),
+                    )
+                    if cursor.rowcount:
+                        withdrawn.append(row["idempotency"])
+        return withdrawn
 
     def proposals(self, capital: float = 100_000.0, now: datetime | None = None) -> dict:
         """Strategy A proposals for the current bar, using the same rules as the backtest.
@@ -1018,8 +1285,20 @@ def record_report(idempotency: str, report: dict) -> dict:
         return engine._load_order(idempotency) or {}
 
 
-def record_agent_state(*, account: dict, cash: dict | None = None, positions: dict | None = None, short_capacity: dict | None = None) -> dict:
-    """Stores MCP-verified facts reported by the execution agent. No orders are placed."""
+def record_agent_state(
+    *,
+    account: dict,
+    cash: dict | None = None,
+    positions: dict | None = None,
+    short_capacity: dict | None = None,
+    orders: list[dict] | None = None,
+    orders_since: str | None = None,
+) -> dict:
+    """Stores MCP-verified facts reported by the execution agent. No orders are placed.
+
+    `orders` is today's broker order history (each with the ticket text the agent sent); `orders_since` is the
+    earliest time that history is complete from. Together they let an `unknown` ticket be resolved.
+    """
     _set_state("execution.account", account)
     if cash is not None:
         _set_state("execution.cash", cash)
@@ -1027,4 +1306,216 @@ def record_agent_state(*, account: dict, cash: dict | None = None, positions: di
         _set_state("execution.broker_positions", positions)
     if short_capacity is not None:
         _set_state("execution.short_capacity", short_capacity)
+    if orders is not None:
+        _set_state("execution.broker_orders", orders)
+        _set_state(
+            "execution.broker_orders_meta",
+            {"reported_at": _utc_iso(), "since": _utc_iso(datetime.fromisoformat(orders_since)) if orders_since else None, "count": len(orders)},
+        )
     return {"stored": True, "account_id": account.get("account_id"), "ts": _iso_now()}
+
+
+# --------------------------------------------------------------------------- ticket dispatch
+
+
+class StaleBrokerState(RuntimeError):
+    pass
+
+
+def _require_fresh_state(engine: ExecutionEngine, now: datetime) -> None:
+    state_age = getattr(engine.broker, "state_age_seconds", None)
+    if not callable(state_age):
+        return
+    age = state_age(now)
+    limit = dispatch_setting("agent_state_max_age_seconds")
+    if age is None or age > limit:
+        raise StaleBrokerState(
+            f"agent-reported broker state is {'missing' if age is None else f'{age:.0f}s old'} (limit {limit:.0f}s); "
+            "post /api/execution/agent-state first"
+        )
+
+
+def expire_tickets(now: datetime | None = None) -> dict:
+    """Unclaimed tickets past their TTL expire (never sent). Claimed tickets whose lease lapsed without a report
+    become `unknown`: the order may exist, so they keep counting as exposure until broker history resolves them."""
+    current = _utc_iso(_ny_today(now))
+    placeholders = ",".join("?" for _ in UNCLAIMED_STATUSES)
+    with session() as conn:
+        expired = conn.execute(
+            f"UPDATE paper_orders SET status='expired', error='ticket TTL elapsed before a claim', updated_at=? "
+            f"WHERE status IN ({placeholders}) AND ticket_expires_at IS NOT NULL AND ticket_expires_at < ? RETURNING idempotency",
+            (_iso_now(), *UNCLAIMED_STATUSES, current),
+        ).fetchall()
+        lapsed = conn.execute(
+            "UPDATE paper_orders SET status='unknown', error='claim lease lapsed without a report; resolve from broker history', "
+            "updated_at=? WHERE status='dispatching' AND lease_expires_at < ? RETURNING idempotency, symbol, strategy",
+            (_iso_now(), current),
+        ).fetchall()
+    for row in lapsed:
+        _event(row["strategy"], "ticket_lease_lapsed", "critical", f"{row['symbol']} {row['idempotency']}: agent did not report")
+    return {"expired": [row["idempotency"] for row in expired], "lapsed": [row["idempotency"] for row in lapsed]}
+
+
+def approve_ticket(idempotency: str, now: datetime | None = None) -> dict:
+    """Owner approval (control token): awaiting_approval -> approved_pending_dispatch with a fresh TTL."""
+    expires = _utc_iso(_ny_today(now) + timedelta(seconds=dispatch_setting("ticket_ttl_seconds")))
+    with session() as conn:
+        cursor = conn.execute(
+            "UPDATE paper_orders SET status='approved_pending_dispatch', ticket_expires_at=?, updated_at=? "
+            "WHERE idempotency=? AND status='awaiting_approval'",
+            (expires, _iso_now(), idempotency),
+        )
+        row = conn.execute("SELECT * FROM paper_orders WHERE idempotency=?", (idempotency,)).fetchone()
+    if not row:
+        raise KeyError(idempotency)
+    if not cursor.rowcount:
+        raise ValueError(f"ticket is {row['status']}; only awaiting_approval tickets can be approved")
+    return dict(row)
+
+
+def _intent_from_row(row: dict) -> Intent:
+    return Intent(
+        strategy=row["strategy"],
+        symbol=row["symbol"],
+        side=row["side"],
+        qty=float(row["qty"]),
+        price=float(row["limit_price"] or json.loads(row["request_json"] or "{}").get("price") or 0.0) or _row_reference_price(row),
+        idempotency=row["idempotency"],
+        order_type=row["order_type"],
+        limit_price=row["limit_price"],
+    )
+
+
+def _row_reference_price(row: dict) -> float:
+    _, close = latest_quote(row["symbol"])
+    return float(close or 0.0)
+
+
+def claim_tickets(agent_id: str, *, limit: int = 10, now: datetime | None = None, engine: ExecutionEngine | None = None) -> dict:
+    """Atomically hand approved tickets to one agent run.
+
+    Each ticket is re-evaluated against current facts (kill switch, flatten window, budgets incl. other pending
+    tickets, fresh broker state) and withdrawn if it no longer passes. Exposure-reducing tickets go first. The
+    status change is a conditional UPDATE, so two overlapping agent runs can never claim the same ticket.
+    """
+    engine = engine or get_engine()
+    now = _ny_today(now)
+    _require_fresh_state(engine, now)
+    expire_tickets(now)
+    with session() as conn:
+        rows = [dict(r) for r in conn.execute("SELECT * FROM paper_orders WHERE status='approved_pending_dispatch' ORDER BY id").fetchall()]
+    positions = engine.broker.positions()
+
+    def reduces(row: dict) -> bool:
+        held = float(positions.get(row["symbol"], {}).get("qty") or 0.0)
+        signed = float(row["qty"]) if row["side"] == "buy" else -float(row["qty"])
+        return abs(held + signed) < abs(held) - 1e-9
+
+    rows.sort(key=lambda r: (not reduces(r), r["id"]))
+    claimed: list[dict] = []
+    withdrawn: list[dict] = []
+    lease = _utc_iso(now + timedelta(seconds=dispatch_setting("claim_lease_seconds")))
+    for row in rows:
+        if len(claimed) >= limit:
+            break
+        intent = _intent_from_row(row)
+        evaluation = engine.evaluate(intent, now=now, exclude_idempotency=row["idempotency"])
+        with session() as conn:
+            if not evaluation["allowed"]:
+                summary = engine._violation_summary(evaluation)
+                cursor = conn.execute(
+                    "UPDATE paper_orders SET status='withdrawn', error=?, updated_at=? WHERE idempotency=? AND status='approved_pending_dispatch'",
+                    (f"withdrawn at claim: {summary}"[:500], _iso_now(), row["idempotency"]),
+                )
+                if cursor.rowcount:
+                    withdrawn.append({"idempotency": row["idempotency"], "reason": summary})
+                continue
+            cursor = conn.execute(
+                "UPDATE paper_orders SET status='dispatching', claimed_by=?, claimed_at=?, lease_expires_at=?, updated_at=? "
+                "WHERE idempotency=? AND status='approved_pending_dispatch'",
+                (agent_id[:64], _utc_iso(now), lease, _iso_now(), row["idempotency"]),
+            )
+            if not cursor.rowcount:
+                continue  # another run claimed or expired it first
+            fresh = dict(conn.execute("SELECT * FROM paper_orders WHERE idempotency=?", (row["idempotency"],)).fetchone())
+        claimed.append(
+            {
+                "idempotency": fresh["idempotency"],
+                "symbol": fresh["symbol"],
+                "side": fresh["side"],
+                "qty": fresh["qty"],
+                "order_type": fresh["order_type"],
+                "limit_price": fresh["limit_price"],
+                "lease_expires_at": fresh["lease_expires_at"],
+                "sim_order": json.loads(fresh["request_json"]),
+            }
+        )
+    return {"claimed": claimed, "withdrawn": withdrawn, "agent_id": agent_id, "claimed_at": _utc_iso(now)}
+
+
+def run_cycle(now: datetime | None = None, engine: ExecutionEngine | None = None) -> dict:
+    """One execution cycle, triggered by the agent right after it posts fresh broker state.
+
+    Housekeeping (expiry, lapsed leases, reconciliation) always runs. Inside the flatten window it creates exit
+    tickets only; otherwise it turns the current Strategy A proposals into tickets through the same `submit`
+    path (which re-runs every deterministic check). Never sends an order itself.
+    """
+    engine = engine or get_engine()
+    now = _ny_today(now)
+    _require_fresh_state(engine, now)
+    heartbeat(now)
+    housekeeping = expire_tickets(now)
+    recon = engine.reconcile(now)
+    window = flatten_window(now)
+    created: list[dict] = []
+    if window["active"]:
+        flatten = engine.flatten_eod(now=now)
+        mode = "flatten"
+        detail: Any = flatten
+    else:
+        proposals = engine.proposals(capital=_proposal_capital(engine, now), now=now)
+        mode = "proposals"
+        detail = {key: proposals.get(key) for key in ("status", "reason")}
+        for proposal in proposals.get("proposals", []):
+            intent = Intent(
+                strategy=proposal["strategy"],
+                symbol=proposal["symbol"],
+                side=proposal["side"],
+                qty=float(proposal["qty"]),
+                price=float(proposal["price"]),
+                idempotency=proposal["idempotency"],
+                order_type=proposal["order_type"],
+                limit_price=proposal.get("limit_price"),
+                note=proposal.get("reason", ""),
+            )
+            outcome = engine.submit(intent, now=now)
+            created.append({"idempotency": intent.idempotency, "status": outcome["status"]})
+    return {
+        "mode": mode,
+        "as_of": now.isoformat(),
+        "housekeeping": housekeeping,
+        "reconciliation": recon["status"],
+        "tickets": created,
+        "detail": detail,
+        "delivery_enabled": settings.delivery_enabled,
+    }
+
+
+PROPOSAL_BUDGET_FILL = 0.95  # size to 95% of the per-symbol budget so price drift stays under the strict cap
+
+
+def _proposal_capital(engine: ExecutionEngine, now: datetime | None = None) -> float:
+    """Capital handed to Strategy A so that each symbol's allocation equals its execution budget.
+
+    `proposals()` splits capital equally across the universe, so capital = basis x budget x N x fill.
+    The basis is the session's start-of-day equity (fixed before the session's first decision, i.e. prior-day
+    equity; AGENTS.md rule 15), not intraday equity.
+    """
+    now = _ny_today(now)
+    cash = engine.broker.cash()
+    equity = _to_float(cash.get("total_asset"), 0.0) or 0.0
+    if equity <= 0:
+        return 0.0
+    basis, _ = _day_equity(equity, now)
+    budget = execution_limits()["symbol_budget"]
+    return basis * budget * len(settings.universe) * PROPOSAL_BUDGET_FILL

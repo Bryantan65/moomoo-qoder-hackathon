@@ -204,8 +204,11 @@ def test_simultaneous_orders_cannot_breach_symbol_budget() -> None:
     results: list[dict] = []
     barrier = threading.Barrier(2)
 
+    # 60% of the active per-symbol budget each: one fits, both together breach it (budget comes from config).
+    qty = int(execution.execution_limits()["symbol_budget"] * 100_000 / 100.0 * 0.6)
+
     def run() -> None:
-        intent = _intent(qty=300)  # 30% each; both would total 60%
+        intent = _intent(qty=qty)
         barrier.wait()
         results.append(engine.submit(intent, now=NOW))
 
@@ -372,8 +375,8 @@ def _fills_count() -> int:
 def _ticket_engine() -> ExecutionEngine:
     """An engine whose broker is the ticket path, with verified agent state so the gate passes.
 
-    Submitting produces an approved, dispatched ticket (`unknown` outcome) because MCP is unreachable from the
-    backend process by design — that is exactly the state a broker report is allowed to resolve.
+    Submitting stores a ticket (the backend never sends). `_dispatched_ticket` then approves and claims it, which
+    is the only state in which a broker report is accepted.
     """
     execution.record_agent_state(
         account={
@@ -392,10 +395,14 @@ def _ticket_engine() -> ExecutionEngine:
 
 
 def _dispatched_ticket(engine: ExecutionEngine, **overrides) -> Intent:
+    """Create -> owner approval -> agent claim: the ticket ends `dispatching`, ready for a broker report."""
     intent = _intent(**overrides)
     out = engine.submit(intent, now=NOW)
-    assert out["status"] == "unknown", out
-    assert out["order"]["status"] == "unknown"
+    assert out["status"] == "awaiting_approval", out  # require_human_approval defaults to true
+    execution.approve_ticket(intent.idempotency, now=NOW)
+    claim = execution.claim_tickets("agent-test", now=NOW, engine=engine)
+    assert [row["idempotency"] for row in claim["claimed"]] == [intent.idempotency], claim
+    assert engine._load_order(intent.idempotency)["status"] == "dispatching"
     return intent
 
 
@@ -618,7 +625,7 @@ def test_after_hours_flatten_uses_limit_orders_and_never_flips() -> None:
     assert all(row["flipped"] is False and row["remaining"] == 0 for row in result["results"])
     assert broker.positions() == {}
     for symbol, side in (("SPY", "sell"), ("QQQ", "buy")):
-        order = _order_row(f"eod-2026-11-17-{symbol}")
+        order = _order_row(f"eod-2026-11-17-{symbol}-late")  # outside the pre-close window: the "late" attempt key
         assert order["status"] == "filled"
         assert order["order_type"] == "limit"
         assert order["side"] == side

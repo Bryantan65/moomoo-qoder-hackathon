@@ -72,6 +72,16 @@ def _enable_ticket_delivery(monkeypatch) -> None:
     )
 
 
+def _dispatch_via_api(client: TestClient, idempotency: str) -> dict:
+    """Owner approval (control token) then an atomic agent claim: the ticket is now reportable."""
+    approved = client.post(f"/api/execution/tickets/{idempotency}/approve")
+    assert approved.status_code == 200, approved.text
+    claim = client.post("/api/execution/tickets/claim", json={"agent_id": "agent-api-test"})
+    assert claim.status_code == 200, claim.text
+    assert idempotency in [row["idempotency"] for row in claim.json()["claimed"]], claim.json()
+    return claim.json()
+
+
 def _seed_bar(symbol: str, close: float) -> None:
     ts = int(FIXED_NOW.timestamp()) - 300
     with session() as conn:
@@ -175,7 +185,8 @@ def test_ticket_report_updates_order_and_ledger(client, monkeypatch):
         "/api/execution/submit",
         json={"symbol": "QQQ", "side": "buy", "qty": 2, "price": 500.0, "idempotency": "api-report-1"},
     ).json()
-    assert created["status"] == "unknown"  # ticket created; the agent has not reported yet
+    assert created["status"] == "awaiting_approval"  # a ticket; the backend itself never sends
+    _dispatch_via_api(client, "api-report-1")
 
     response = client.post(
         "/api/execution/report",
@@ -219,6 +230,7 @@ def test_duplicate_report_through_api_does_not_double_count(client, monkeypatch)
         "/api/execution/submit",
         json={"symbol": "QQQ", "side": "buy", "qty": 2, "price": 500.0, "idempotency": "api-report-dup"},
     )
+    _dispatch_via_api(client, "api-report-dup")
     report = {
         "idempotency": "api-report-dup",
         "status": "filled",
@@ -244,6 +256,7 @@ def test_report_endpoint_rejects_invalid_status_and_overfill(client, monkeypatch
         "/api/execution/submit",
         json={"symbol": "QQQ", "side": "buy", "qty": 2, "price": 500.0, "idempotency": "api-report-bad"},
     )
+    _dispatch_via_api(client, "api-report-bad")  # reportable, so the 422s below come from validation
     bad_status = {"idempotency": "api-report-bad", "status": "FILLED_ALL", "filled_qty": 1, "avg_price": 500.0}
     assert client.post("/api/execution/report", json=bad_status).status_code == 422
     overfill = {"idempotency": "api-report-bad", "status": "filled", "filled_qty": 3, "avg_price": 500.0}

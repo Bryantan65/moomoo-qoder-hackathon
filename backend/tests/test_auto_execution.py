@@ -1,0 +1,498 @@
+"""MCP ticket dispatch: lifecycle, claiming, exposure incl. pending orders, flatten window and failure modes.
+
+Every test drives the real ExecutionEngine with the McpTicketBroker (the production adapter). Nothing here can
+reach a broker: the backend only stores tickets, and "the agent" is simulated by claim/report calls.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from app import execution, risk
+from app.db import init_db, session
+from app.execution import ExecutionEngine, Intent
+
+NY = ZoneInfo("America/New_York")
+NOW = datetime(2026, 11, 17, 11, 0, tzinfo=NY)          # Tuesday, regular session
+TABLES = ("paper_orders", "execution_fills", "execution_positions", "reconciliation_runs", "decisions", "risk_events", "system_state")
+
+
+def _clear() -> None:
+    init_db()
+    with session() as conn:
+        for table in TABLES:
+            conn.execute(f"DELETE FROM {table}")
+        conn.execute("DELETE FROM bars")
+
+
+@pytest.fixture(autouse=True)
+def clean_state():
+    _clear()
+    yield
+    risk.set_kill_switch(False)
+    _clear()
+
+
+@pytest.fixture()
+def auto(monkeypatch):
+    """Paper delivery on, no human approval, starter budgets 10% / 30% (the owner's go-live settings)."""
+    raw = dict(execution.settings.raw)
+    raw["execution"] = {**(raw.get("execution") or {}), "limits": {"symbol_budget": 0.10, "gross_budget": 0.30}}
+    monkeypatch.setattr(
+        execution,
+        "settings",
+        replace(
+            execution.settings,
+            allow_order_submission=True,
+            automation_enabled=True,
+            execution_mode="paper",
+            require_human_approval=False,
+            raw=raw,
+        ),
+    )
+
+
+def _bar(symbol: str, close: float, at: datetime = NOW) -> None:
+    ts = int((at - timedelta(minutes=5)).timestamp())
+    with session() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO bars(symbol, timeframe, ts, open, high, low, close, volume, turnover, source, ingested_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (symbol, "30m", ts, close, close, close, close, 1000, 0, "test-auto", at.isoformat()),
+        )
+
+
+def _agent_state(
+    positions: dict | None = None,
+    short_capacity: dict | None = None,
+    orders: list | None = None,
+    since: datetime | None = None,
+    at: datetime = NOW,
+) -> None:
+    """Record agent facts as if reported at `at` (the test's clock), so freshness never depends on wall time."""
+    execution.record_agent_state(
+        account={
+            "ok": True,
+            "account_id": execution.settings.account_id,
+            "market": 100,
+            "account_type": 2,
+            "title": execution.COMPETITION_TITLE,
+            "permissions": "trade",
+        },
+        cash={"ok": True, "cash": 100_000.0, "total_asset": 100_000.0, "buying_power": 200_000.0},
+        positions=positions or {},
+        short_capacity=short_capacity if short_capacity is not None else {"SPY": 500.0, "QQQ": 500.0, "IWM": 500.0},
+        orders=orders,
+        orders_since=since.isoformat() if since else None,
+    )
+    _stamp_state(at)
+
+
+def _stamp_state(at: datetime) -> None:
+    stamp = at.astimezone(timezone.utc).isoformat()
+    with session() as conn:
+        conn.execute("UPDATE system_state SET updated_at=? WHERE key LIKE 'execution.%'", (stamp,))
+        row = conn.execute("SELECT value FROM system_state WHERE key='execution.broker_orders_meta'").fetchone()
+        if row:
+            meta = json.loads(row["value"])
+            meta["reported_at"] = stamp
+            conn.execute("UPDATE system_state SET value=? WHERE key='execution.broker_orders_meta'", (json.dumps(meta),))
+
+
+def _engine() -> ExecutionEngine:
+    return ExecutionEngine(execution.McpTicketBroker(), allow_delivery=True)
+
+
+def _intent(symbol: str = "SPY", side: str = "buy", qty: float = 50, price: float = 100.0, key: str | None = None) -> Intent:
+    return Intent(strategy="A", symbol=symbol, side=side, qty=qty, price=price, idempotency=key or f"t-{symbol}-{side}-{qty:g}")
+
+
+def _status(key: str) -> str:
+    with session() as conn:
+        return conn.execute("SELECT status FROM paper_orders WHERE idempotency=?", (key,)).fetchone()["status"]
+
+
+def _rules(evaluation: dict) -> dict:
+    return {row["rule"]: row for row in evaluation["checks"]}
+
+
+def _age_state(at: datetime, seconds: int) -> None:
+    _stamp_state(at - timedelta(seconds=seconds))
+
+
+# --------------------------------------------------------------------------- flatten window (calendar-anchored)
+
+
+def test_flatten_window_tracks_the_calendar_close_not_a_fixed_clock() -> None:
+    normal = lambda h, m: execution.flatten_window(datetime(2026, 11, 17, h, m, tzinfo=NY))  # noqa: E731
+    assert normal(15, 39)["active"] is False
+    assert normal(15, 40)["active"] is True and normal(15, 40)["slot"] == 0
+    assert normal(15, 55)["slot"] == 3
+    assert normal(16, 0)["active"] is False  # at the close it is too late; the window ends before it
+
+    early = lambda h, m: execution.flatten_window(datetime(2026, 11, 27, h, m, tzinfo=NY))  # noqa: E731
+    assert early(12, 39)["active"] is False
+    assert early(12, 40)["active"] is True and early(12, 40)["early_close"] is True
+    assert early(13, 0)["active"] is False
+    assert early(13, 55)["active"] is False  # never an exit scheduled after the 13:00 early close
+    assert execution.flatten_window(datetime(2026, 11, 26, 15, 45, tzinfo=NY))["active"] is False  # Thanksgiving
+
+
+def test_entries_are_refused_in_the_flatten_window_but_exits_pass(auto) -> None:
+    at = datetime(2026, 11, 17, 15, 42, tzinfo=NY)
+    _bar("SPY", 100.0, at)
+    _agent_state(positions={"SPY": {"qty": 50, "avg_price": 100.0}}, at=at)
+    engine = _engine()
+    long_entry = engine.evaluate(_intent(side="buy", qty=10), now=at)
+    assert _rules(long_entry)["flatten_window_entries"]["passed"] is False
+    exit_ = engine.evaluate(_intent(side="sell", qty=50), now=at)
+    assert "flatten_window_entries" not in _rules(exit_)
+    assert exit_["allowed"], exit_["violations"]
+
+
+def test_risk_engine_blocks_short_entries_in_the_eod_window_too() -> None:
+    portfolio = risk.Portfolio(equity=100_000.0, cash=100_000.0, positions={}, day_start_equity=100_000.0, peak_equity=100_000.0)
+    at = datetime(2026, 11, 17, 15, 57, tzinfo=NY)
+    from app import market_calendar
+
+    market = risk.MarketContext(
+        data_age_seconds=60, now=at, orders_today=0, session=market_calendar.session_for(at).to_dict()
+    )
+    short = risk.evaluate(risk.OrderIntent("A", "SPY", "sell", 10, 100.0, "short-eod"), portfolio, market)
+    assert {c["rule"]: c for c in short["checks"]}["eod_window"]["passed"] is False
+
+
+# --------------------------------------------------------------------------- budgets include pending orders
+
+
+def test_symbol_budget_is_ten_percent_and_counts_pending_tickets(auto) -> None:
+    _bar("SPY", 100.0)
+    _agent_state()
+    engine = _engine()
+    assert _rules(engine.evaluate(_intent(qty=95), now=NOW))["execution_symbol_budget"]["passed"] is True
+    assert _rules(engine.evaluate(_intent(qty=120), now=NOW))["execution_symbol_budget"]["passed"] is False
+
+    first = engine.submit(_intent(qty=60, key="spy-1"), now=NOW)
+    assert first["status"] == "approved_pending_dispatch"
+    second = engine.evaluate(_intent(qty=60, key="spy-2"), now=NOW)
+    rules = _rules(second)
+    assert rules["execution_symbol_budget"]["passed"] is False  # 60 pending + 60 new = 12%
+    assert rules["symbol_ticket_open"]["passed"] is False
+
+
+def test_gross_budget_counts_pending_tickets_across_symbols(auto, monkeypatch) -> None:
+    raw = dict(execution.settings.raw)
+    raw["execution"] = {**raw["execution"], "limits": {"symbol_budget": 0.10, "gross_budget": 0.15}}
+    monkeypatch.setattr(execution, "settings", replace(execution.settings, raw=raw))
+    for symbol in ("SPY", "QQQ"):
+        _bar(symbol, 100.0)
+    _agent_state()
+    engine = _engine()
+    assert engine.submit(_intent("SPY", qty=90, key="g-spy"), now=NOW)["status"] == "approved_pending_dispatch"
+    qqq = engine.evaluate(_intent("QQQ", qty=90, key="g-qqq"), now=NOW)  # 9% pending + 9% new = 18% > 15%
+    assert _rules(qqq)["execution_gross_budget"]["passed"] is False
+
+
+def test_config_can_only_tighten_budgets(monkeypatch) -> None:
+    raw = dict(execution.settings.raw)
+    raw["execution"] = {**(raw.get("execution") or {}), "limits": {"symbol_budget": 0.9, "gross_budget": 5.0}}
+    monkeypatch.setattr(execution, "settings", replace(execution.settings, raw=raw))
+    limits = execution.execution_limits()
+    assert limits["symbol_budget"] == execution.EXECUTION_LIMITS["symbol_budget"]
+    assert limits["gross_budget"] == execution.EXECUTION_LIMITS["gross_budget"]
+
+
+def test_exposure_reducing_exit_is_never_blocked_by_a_budget(auto) -> None:
+    _bar("SPY", 100.0)
+    _agent_state(positions={"SPY": {"qty": 150, "avg_price": 100.0}})  # 15%: over budget after a price move
+    out = _engine().evaluate(_intent(side="sell", qty=150), now=NOW)
+    rules = _rules(out)
+    assert rules["execution_symbol_budget"]["passed"] is True
+    assert rules["execution_gross_budget"]["passed"] is True
+
+
+def test_proposal_sizing_matches_the_budget_and_uses_start_of_day_equity(auto) -> None:
+    _agent_state()
+    engine = _engine()
+    capital = execution._proposal_capital(engine, NOW)
+    assert capital == pytest.approx(100_000 * 0.10 * len(execution.settings.universe) * execution.PROPOSAL_BUDGET_FILL)
+    execution.record_agent_state(
+        account={"ok": True, "account_id": execution.settings.account_id, "market": 100, "account_type": 2, "title": execution.COMPETITION_TITLE, "permissions": "trade"},
+        cash={"ok": True, "cash": 110_000.0, "total_asset": 110_000.0},
+    )
+    assert execution._proposal_capital(engine, NOW + timedelta(hours=2)) == pytest.approx(capital)  # intraday gain ignored
+
+
+# --------------------------------------------------------------------------- lifecycle, approval, claiming
+
+
+def test_supervised_mode_holds_tickets_until_the_owner_approves(monkeypatch) -> None:
+    monkeypatch.setattr(
+        execution, "settings", replace(execution.settings, allow_order_submission=True, automation_enabled=True, execution_mode="paper")
+    )
+    assert execution.settings.require_human_approval is True
+    _bar("SPY", 100.0)
+    _agent_state()
+    engine = _engine()
+    assert engine.submit(_intent(qty=10, key="sup-1"), now=NOW)["status"] == "awaiting_approval"
+    assert execution.claim_tickets("agent", now=NOW, engine=engine)["claimed"] == []
+    execution.approve_ticket("sup-1", now=NOW)
+    assert [row["idempotency"] for row in execution.claim_tickets("agent", now=NOW, engine=engine)["claimed"]] == ["sup-1"]
+    with pytest.raises(ValueError):
+        execution.approve_ticket("sup-1", now=NOW)  # already dispatching
+
+
+def test_overlapping_agent_runs_never_claim_the_same_ticket(auto) -> None:
+    for symbol in ("SPY", "QQQ", "IWM"):
+        _bar(symbol, 100.0)
+    _agent_state()
+    engine = _engine()
+    for symbol in ("SPY", "QQQ", "IWM"):
+        assert engine.submit(_intent(symbol, qty=20, key=f"race-{symbol}"), now=NOW)["status"] == "approved_pending_dispatch"
+    results: list[dict] = []
+    barrier = threading.Barrier(4)
+
+    def run(name: str) -> None:
+        barrier.wait()
+        results.append(execution.claim_tickets(name, now=NOW, engine=_engine()))
+
+    threads = [threading.Thread(target=run, args=(f"agent-{i}",)) for i in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    claimed = [row["idempotency"] for result in results for row in result["claimed"]]
+    assert sorted(claimed) == ["race-IWM", "race-QQQ", "race-SPY"]  # each exactly once
+
+
+def test_duplicate_submission_for_the_same_bar_is_a_no_op(auto) -> None:
+    _bar("SPY", 100.0)
+    _agent_state()
+    engine = _engine()
+    assert engine.submit(_intent(qty=10, key="A-enter_long-SPY-1"), now=NOW)["status"] == "approved_pending_dispatch"
+    assert engine.submit(_intent(qty=10, key="A-enter_long-SPY-1"), now=NOW)["status"] == "duplicate"
+    with session() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM paper_orders").fetchone()[0] == 1
+
+
+def test_claim_payload_carries_the_ticket_id_as_order_text(auto) -> None:
+    _bar("SPY", 100.0)
+    _agent_state()
+    engine = _engine()
+    engine.submit(_intent(qty=10, key="txt-1"), now=NOW)
+    ticket = execution.claim_tickets("agent", now=NOW, engine=engine)["claimed"][0]
+    assert ticket["sim_order"]["text"].endswith("txt-1")
+    assert ticket["sim_order"]["acc_id"] == execution.settings.account_id
+    assert ticket["lease_expires_at"]
+
+
+# --------------------------------------------------------------------------- failure modes
+
+
+def test_stale_agent_state_blocks_cycle_and_claim(auto) -> None:
+    _bar("SPY", 100.0)
+    _agent_state()
+    engine = _engine()
+    engine.submit(_intent(qty=10, key="stale-1"), now=NOW)
+    _age_state(NOW, 600)
+    with pytest.raises(execution.StaleBrokerState):
+        execution.claim_tickets("agent", now=NOW, engine=engine)
+    with pytest.raises(execution.StaleBrokerState):
+        execution.run_cycle(now=NOW, engine=engine)
+    assert _rules(engine.evaluate(_intent(qty=5), now=NOW))["broker_state_fresh"]["passed"] is False
+
+
+def test_agent_unavailable_unclaimed_tickets_expire_without_side_effects(auto) -> None:
+    _bar("SPY", 100.0)
+    _agent_state()
+    engine = _engine()
+    engine.submit(_intent(qty=10, key="ttl-1"), now=NOW)
+    later = NOW + timedelta(minutes=11)
+    result = execution.expire_tickets(later)
+    assert result["expired"] == ["ttl-1"]
+    assert _status("ttl-1") == "expired"
+    assert execution._ledger_positions(engine.account_id) == {}
+    assert execution._pending_legs() == {}  # expired tickets no longer count as exposure
+
+
+def test_agent_crash_lapsed_lease_becomes_unknown_and_still_counts_as_exposure(auto) -> None:
+    _bar("SPY", 100.0)
+    _agent_state()
+    engine = _engine()
+    engine.submit(_intent(qty=60, key="crash-1"), now=NOW)
+    execution.claim_tickets("agent", now=NOW, engine=engine)
+    lapsed = execution.expire_tickets(NOW + timedelta(minutes=5))
+    assert lapsed["lapsed"] == ["crash-1"]
+    assert _status("crash-1") == "unknown"
+    follow_up = engine.evaluate(_intent(qty=60, key="crash-2"), now=NOW + timedelta(minutes=5))
+    assert _rules(follow_up)["execution_symbol_budget"]["passed"] is False  # the maybe-live order still counts
+    assert _rules(follow_up)["symbol_ticket_open"]["passed"] is False
+
+
+def test_unknown_resolves_from_complete_history_only(auto) -> None:
+    _bar("SPY", 100.0)
+    _agent_state()
+    engine = _engine()
+    engine.submit(_intent(qty=10, key="unk-1"), now=NOW)
+    claim_at = NOW
+    execution.claim_tickets("agent", now=claim_at, engine=engine)
+    execution.expire_tickets(NOW + timedelta(minutes=5))
+
+    # History that starts after the claim cannot prove absence: stays unknown.
+    _agent_state(orders=[], since=claim_at + timedelta(minutes=1), at=NOW + timedelta(minutes=6))
+    engine.reconcile(NOW + timedelta(minutes=6))
+    assert _status("unk-1") == "unknown"
+
+    # Complete history (from before the claim, reported after lease + grace) without the ticket: not_submitted.
+    _agent_state(orders=[], since=claim_at - timedelta(minutes=1), at=NOW + timedelta(minutes=6))
+    engine.reconcile(NOW + timedelta(minutes=6))
+    assert _status("unk-1") == "not_submitted"
+    assert execution._pending_legs() == {}
+
+
+def test_unknown_with_a_matching_broker_fill_books_it_once(auto) -> None:
+    _bar("SPY", 100.0)
+    _agent_state()
+    engine = _engine()
+    engine.submit(_intent(qty=10, key="unk-fill"), now=NOW)
+    execution.claim_tickets("agent", now=NOW, engine=engine)
+    execution.expire_tickets(NOW + timedelta(minutes=5))
+    history = [{"broker_order_id": "SIM-9", "status": "filled", "text": "A:unk-fill", "filled_qty": 10, "avg_price": 100.0}]
+    _agent_state(positions={"SPY": {"qty": 10, "avg_price": 100.0}}, orders=history, since=NOW - timedelta(minutes=1), at=NOW + timedelta(minutes=6))
+    engine.reconcile(NOW + timedelta(minutes=6))
+    engine.reconcile(NOW + timedelta(minutes=7))
+    assert _status("unk-fill") == "filled"
+    assert execution._ledger_positions(engine.account_id)["SPY"]["qty"] == pytest.approx(10)
+
+
+def test_partial_fill_keeps_the_remainder_as_pending_exposure(auto) -> None:
+    _bar("SPY", 100.0)
+    _agent_state()
+    engine = _engine()
+    engine.submit(_intent(qty=60, key="part-1"), now=NOW)
+    execution.claim_tickets("agent", now=NOW, engine=engine)
+    execution.record_report("part-1", {"status": "partially_filled", "filled_qty": 20, "avg_price": 100.0, "broker_order_id": "SIM-1"})
+    assert _status("part-1") == "partially_filled"
+    assert execution._pending_legs()["SPY"]["buy"] == pytest.approx(40)
+
+
+def test_rejected_flatten_retries_on_the_next_slot_with_a_new_key(auto) -> None:
+    at = datetime(2026, 11, 17, 15, 41, tzinfo=NY)
+    _bar("SPY", 100.0, at)
+    _agent_state(positions={"SPY": {"qty": 30, "avg_price": 100.0}}, at=at)
+    engine = _engine()
+    first = engine.flatten_eod(now=at)
+    assert first["results"][0]["submit"] == "approved_pending_dispatch"
+    key0 = "eod-2026-11-17-SPY-s0"
+    assert _status(key0) == "approved_pending_dispatch"
+    execution.claim_tickets("agent", now=at, engine=engine)
+    execution.record_report(key0, {"status": "rejected", "error": "simulated reject"})
+
+    _agent_state(positions={"SPY": {"qty": 30, "avg_price": 100.0}}, at=at + timedelta(minutes=5))
+    again = engine.flatten_eod(now=at + timedelta(minutes=5))
+    assert again["results"][0]["submit"] == "approved_pending_dispatch"
+    assert _status("eod-2026-11-17-SPY-s1") == "approved_pending_dispatch"
+
+
+def test_flatten_defers_a_symbol_with_an_in_flight_ticket_and_withdraws_queued_entries(auto) -> None:
+    at = datetime(2026, 11, 17, 15, 30, tzinfo=NY)
+    for symbol in ("SPY", "QQQ"):
+        _bar(symbol, 100.0, at)
+    _agent_state(positions={"SPY": {"qty": 30, "avg_price": 100.0}}, at=at)
+    engine = _engine()
+    engine.submit(_intent("SPY", side="sell", qty=10, key="inflight-exit"), now=at)
+    execution.claim_tickets("agent", now=at, engine=engine)
+    engine.submit(_intent("QQQ", side="buy", qty=10, key="queued-entry"), now=at)
+
+    in_window = datetime(2026, 11, 17, 15, 42, tzinfo=NY)
+    _agent_state(positions={"SPY": {"qty": 30, "avg_price": 100.0}}, at=in_window)
+    result = engine.flatten_eod(now=in_window)
+    assert result["withdrawn"] == ["queued-entry"]
+    assert result["results"] == [{"symbol": "SPY", "status": "deferred", "reason": "open ticket in flight"}]
+
+
+def test_flatten_with_stale_broker_state_creates_nothing(auto) -> None:
+    at = datetime(2026, 11, 17, 15, 42, tzinfo=NY)
+    _bar("SPY", 100.0, at)
+    _agent_state(positions={"SPY": {"qty": 30, "avg_price": 100.0}}, at=at)
+    _age_state(at, 600)
+    out = _engine().flatten_eod(now=at)
+    assert out["status"] == "stale_state"
+    with session() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM paper_orders").fetchone()[0] == 0
+
+
+def test_short_entry_without_reported_capacity_is_denied(auto) -> None:
+    _bar("SPY", 100.0)
+    _agent_state(short_capacity={})
+    out = _engine().submit(_intent(side="sell", qty=10, key="short-nocap"), now=NOW)
+    assert out["status"] == "blocked"
+    assert _rules(out["evaluation"])["short_capacity"]["passed"] is False
+
+
+def test_kill_switch_rollback_withdraws_entries_at_claim_but_releases_exits(auto) -> None:
+    for symbol in ("SPY", "QQQ"):
+        _bar(symbol, 100.0)
+    _agent_state(positions={"QQQ": {"qty": 20, "avg_price": 100.0}})
+    engine = _engine()
+    engine.submit(_intent("SPY", side="buy", qty=10, key="ks-entry"), now=NOW)
+    engine.submit(_intent("QQQ", side="sell", qty=20, key="ks-exit"), now=NOW)
+    risk.set_kill_switch(True, "rollback drill")
+    claim = execution.claim_tickets("agent", now=NOW, engine=engine)
+    assert [row["idempotency"] for row in claim["claimed"]] == ["ks-exit"]
+    assert [row["idempotency"] for row in claim["withdrawn"]] == ["ks-entry"]
+    assert _status("ks-entry") == "withdrawn"
+
+
+def test_report_is_refused_for_tickets_the_agent_never_claimed(auto) -> None:
+    _bar("SPY", 100.0)
+    _agent_state()
+    engine = _engine()
+    engine.submit(_intent(qty=10, key="unclaimed"), now=NOW)
+    with pytest.raises(ValueError):
+        execution.record_report("unclaimed", {"status": "filled", "filled_qty": 10, "avg_price": 100.0})
+
+
+# --------------------------------------------------------------------------- independent flatten watchdog
+
+
+def test_flatten_watch_is_idle_outside_the_window_and_when_delivery_is_off(auto, monkeypatch) -> None:
+    from app import flatten_watch
+
+    assert flatten_watch.check(datetime(2026, 11, 17, 14, 0, tzinfo=NY))["status"] == "idle"
+    monkeypatch.setattr(flatten_watch, "settings", replace(execution.settings, allow_order_submission=False))
+    assert flatten_watch.check(datetime(2026, 11, 17, 15, 45, tzinfo=NY))["status"] == "idle"
+
+
+def test_flatten_watch_queues_exits_then_escalates_if_still_open(auto, monkeypatch) -> None:
+    from app import flatten_watch
+
+    monkeypatch.setattr(flatten_watch, "settings", execution.settings)
+    early = datetime(2026, 11, 17, 15, 41, tzinfo=NY)
+    _bar("SPY", 100.0, early)
+    _agent_state(positions={"SPY": {"qty": 30, "avg_price": 100.0}}, at=early)
+    first = flatten_watch.check(early, engine=_engine())
+    assert first["status"] == "ok" and first["critical"] is False
+    assert _status("eod-2026-11-17-SPY-s0") == "approved_pending_dispatch"
+
+    late = datetime(2026, 11, 17, 15, 52, tzinfo=NY)
+    _agent_state(positions={"SPY": {"qty": 30, "avg_price": 100.0}}, at=late)
+    escalated = flatten_watch.check(late, engine=_engine())
+    assert escalated["critical"] is True and "positions still open" in escalated["reason"]
+
+
+def test_flatten_watch_escalates_when_state_is_too_stale_to_confirm_flat(auto, monkeypatch) -> None:
+    from app import flatten_watch
+
+    monkeypatch.setattr(flatten_watch, "settings", execution.settings)
+    at = datetime(2026, 11, 27, 12, 53, tzinfo=NY)  # early-close day: 7 minutes before the 13:00 close
+    _agent_state(at=at)
+    _age_state(at, 900)
+    out = flatten_watch.check(at, engine=_engine())
+    assert out["critical"] is True and "cannot confirm flat" in out["reason"]

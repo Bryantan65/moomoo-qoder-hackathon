@@ -1,0 +1,11 @@
+[Unit]
+Description=Flatten watchdog every 5 min, 12:00-16:55 ET weekdays (the script gates on the calendar close, incl. 13:00 early closes)
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 12..16:00/5:00 America/New_York
+AccuracySec=10s
+Persistent=false
+Unit=trading-desk-flatten-watch.service
+
+[Install]
+WantedBy=timers.target

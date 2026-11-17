@@ -249,11 +249,33 @@ class AgentPosition(BaseModel):
     avg_price: FINITE = Field(gt=0)
 
 
+class AgentOrder(BaseModel):
+    """One broker order from today's sim order history, as the agent read it via MCP."""
+
+    model_config = ConfigDict(extra="allow")
+
+    broker_order_id: str = Field(min_length=1, max_length=128)
+    status: str = Field(min_length=1, max_length=32)
+    text: str | None = Field(default=None, max_length=200)
+    symbol: str | None = Field(default=None, max_length=32)
+    side: str | None = Field(default=None, max_length=8)
+    qty: FINITE | None = Field(default=None, ge=0)
+    filled_qty: FINITE = Field(default=0.0, ge=0)
+    avg_price: FINITE | None = Field(default=None, ge=0)
+
+
 class AgentStateRequest(BaseModel):
     account: AgentAccount
     cash: AgentCash | None = None
     positions: dict[str, AgentPosition] | None = None
     short_capacity: dict[str, FINITE] | None = None
+    orders: list[AgentOrder] | None = None
+    orders_since: datetime | None = None  # history is complete from this instant (timezone-aware)
+
+
+class ClaimRequest(BaseModel):
+    agent_id: str = Field(min_length=1, max_length=64)
+    limit: int = Field(default=10, ge=1, le=20)
 
 
 class TicketReportRequest(BaseModel):
@@ -962,7 +984,49 @@ def execution_agent_state(request: AgentStateRequest) -> dict:
         if request.positions is not None
         else None,
         short_capacity=request.short_capacity,
+        orders=[row.model_dump() for row in request.orders] if request.orders is not None else None,
+        orders_since=_aware_iso(request.orders_since) if request.orders_since is not None else None,
     )
+
+
+def _aware_iso(moment: datetime) -> str:
+    if moment.tzinfo is None:
+        raise HTTPException(status_code=422, detail="orders_since must include a timezone")
+    return moment.isoformat()
+
+
+@app.post("/api/execution/cycle", dependencies=[Depends(require_agent_token)])
+def execution_cycle() -> dict:
+    """Agent-triggered: housekeeping, reconciliation, then tickets (flatten window: exits only). Sends nothing."""
+    try:
+        return execution.run_cycle()
+    except execution.StaleBrokerState as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+
+
+@app.post("/api/execution/tickets/claim", dependencies=[Depends(require_agent_token)])
+def execution_claim(request: ClaimRequest) -> dict:
+    """Atomically hands approved tickets to one agent run, re-validating each against current facts."""
+    try:
+        return execution.claim_tickets(request.agent_id, limit=request.limit)
+    except execution.StaleBrokerState as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+
+
+@app.get("/api/execution/tickets", dependencies=[Depends(require_agent_token)])
+def execution_tickets() -> dict:
+    return {"open": execution._open_tickets(), "window": execution.flatten_window(datetime.now(timezone.utc))}
+
+
+@app.post("/api/execution/tickets/{idempotency}/approve", dependencies=[Depends(require_control_token)])
+def execution_approve(idempotency: str) -> dict:
+    """Owner approval for a ticket while `require_human_approval` is on (supervised go-live)."""
+    try:
+        return {"order": execution.approve_ticket(idempotency)}
+    except KeyError:
+        raise HTTPException(status_code=404, detail="unknown ticket id") from None
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
 
 
 @app.post("/api/execution/report", dependencies=[Depends(require_agent_token)])
