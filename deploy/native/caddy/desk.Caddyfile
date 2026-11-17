@@ -1,25 +1,6 @@
-# ---- NEW: Moomoo x Qoder trading desk (paper only, orders disabled) ----
+# ---- Moomoo x Qoder trading desk (paper only) ----
 desk.15-235-140-46.sslip.io {
 	encode zstd gzip
-
-	# From Qoder's draft: unauthenticated liveness only, reveals nothing.
-	handle /healthz {
-		respond "ok" 200
-	}
-
-	# Proxied clients must never look like loopback to FastAPI: uvicorn runs with
-	# --proxy-headers --forwarded-allow-ips 127.0.0.1 and Caddy sets X-Forwarded-For to the
-	# real client, so the backend's local-only guards (broker sync/reconcile, intelligence
-	# ingest) keep rejecting web users. Local timers call 127.0.0.1:8000 directly.
-
-	# Whole site (UI + API) behind auth. Caddy 2.6 spells it `basicauth`.
-	# bcrypt hash pasted in on the host from `caddy hash-password`; never committed.
-	# Inline (not an env var) so applying this needs only a graceful `reload`, not a restart.
-	# Caddyfile tightened to root:caddy 0640 since it will hold the hash.
-	@protected not path /healthz
-	basicauth @protected {
-		desk $2a$14$REPLACE_WITH_HASH_FROM_caddy_hash-password
-	}
 
 	header {
 		Strict-Transport-Security "max-age=31536000"
@@ -30,7 +11,18 @@ desk.15-235-140-46.sslip.io {
 		-Server
 	}
 
-	handle /api/* {
+	# Unauthenticated liveness only.
+	handle /healthz {
+		respond "ok" 200
+	}
+
+	# Execution-agent endpoints: owner or the restricted qoder-agent login (FastAPI also requires X-Agent-Token).
+	@agent path /api/execution/agent-state /api/execution/cycle /api/execution/report /api/execution/tickets /api/execution/tickets/claim
+	handle @agent {
+		basicauth {
+			desk $2a$14$REPLACE_WITH_HASH_FROM_caddy_hash-password
+			qoder-agent $2a$14$REPLACE_WITH_HASH_FROM_caddy_hash-password
+		}
 		reverse_proxy 127.0.0.1:8000 {
 			transport http {
 				read_timeout 120s
@@ -38,8 +30,22 @@ desk.15-235-140-46.sslip.io {
 		}
 	}
 
-	# Static React build; SPA fallback. FastAPI /docs and /openapi.json are not proxied.
+	# Everything else: owner only. uvicorn runs with --proxy-headers so loopback-only guards still hold.
+	handle /api/* {
+		basicauth {
+			desk $2a$14$REPLACE_WITH_HASH_FROM_caddy_hash-password
+		}
+		reverse_proxy 127.0.0.1:8000 {
+			transport http {
+				read_timeout 120s
+			}
+		}
+	}
+
 	handle {
+		basicauth {
+			desk $2a$14$REPLACE_WITH_HASH_FROM_caddy_hash-password
+		}
 		root * /srv/trading-desk/www
 		try_files {path} /index.html
 		file_server

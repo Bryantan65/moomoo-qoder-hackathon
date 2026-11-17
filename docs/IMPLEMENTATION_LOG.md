@@ -970,3 +970,9 @@ MCP `sim_trade_*` tools. Branch `auto-execution`; all permissions remain off. De
    `tsc -b` clean.
 8. **Not done here (Qoder):** confirming Qoder Cloud can reach the authenticated VPS API, building the Paper Execution
    Agent, measuring credits per run, and the owner's budget approval for a schedule.
+9. **Credential rotation (2026-11-18 SGT).** Qoder's session API echoes vault environment variables in cleartext,
+   so the dashboard password was treated as exposed. It was rotated, and Qoder got its own `qoder-agent` login that
+   Caddy accepts **only** on `/api/execution/{agent-state,cycle,report,tickets,tickets/claim}`; FastAPI still demands
+   `X-Agent-Token` there. Verified: old password 401; owner 200; agent 401 on `/`, `/api/health` and the kill switch;
+   agent reaches FastAPI on `/api/execution/report` (503 while no agent token is set); DCTA 200, Caddy PID unchanged.
+   Qoder Cloud probe before rotation: `/healthz` 200, authenticated `/api/execution/tickets` 404 (route not deployed).
