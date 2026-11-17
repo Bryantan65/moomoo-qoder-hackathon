@@ -25,6 +25,13 @@ open a PR. Keep all trading permissions disabled until we complete a supervised 
 separate go-live approval." Status: **implemented on branch `auto-execution`, all permissions still disabled.** The
 OAuth-scope rule above is unchanged; orders go only through the Qoder MCP `sim_trade_*` path (docs/auto-execution.md).
 
+**Go-live approval, 2026-11-18 03:00 SGT (verbatim):** "do all 5 NOW, if anything fail let me know", covering: deploy
+the ticket path, merge the Qoder agent docs, approve the measured Qoder budget (~165 credits/day, ~1,150 for the
+remaining competition days), run the first real Strategy A trade end-to-end with Claude Code watching instead of the
+owner, and switch to fully automatic. Effective configuration: `mode=paper`, `allow_order_submission=true`,
+`automation_enabled=true`, `require_human_approval=false`, adapter `mcp_ticket`, budgets 10%/30%, account 5829922.
+Orders only via the Qoder MCP `sim_trade_*` path; the VPS CLI stays quote-only.
+
 **Standing user authorization (verbatim):** "You may implement and test the paper execution system with mocks. You may
 NOT submit paper orders, enable autonomous execution, request broader OAuth permissions, or execute any real-money
 trades without my separate approval."
