@@ -637,3 +637,36 @@ evaluated, submitted or scheduled.
 
 `python -m pytest tests -q` → **135 passed**; `npx tsc -b` clean. Next run remains blocked on user decisions (Q7, cloud
 approval, CLI re-login, order authorization).
+
+## Session 13 — Two-agent architecture, intelligence runner, cloud verification
+
+1. **Roles.** Exactly two operational Qoder Cloud Agents now exist. `agent_00vobltbb75s0ery4rsm` was promoted to
+   **Market Intelligence Agent** (v3); `agent_00vrpgifuhi4gd5os2ff` was created as **Paper Execution Agent** (v1). Both
+   keep moomoo MCP read tools; every order, real-account and crypto tool is `always_deny` on both. The execution agent's
+   submission path is therefore disabled at the tool level, not just in prose.
+2. **Local intelligence runner.** New `backend/app/market_intelligence.py` composes the existing modules: Strategy A via
+   `signal_runner.run_once` (refresh, 2700 s freshness gate, per-bar idempotency), Strategy B news/community context,
+   Strategy C regime-gate shadow state, and proposals persisted to `agent_runs` (id `mi_<bar ts>`) and
+   `decisions(kind=market_intelligence_run)`. The module never imports the execution engine and writes no
+   `paper_orders`; proposals are explicitly not tickets.
+3. **API + dashboard.** `POST /api/agents/intelligence/run` added; `/api/agents` now returns the two-role roster, the
+   latest intelligence run and both cloud agent ids. Agent Operations renders the latest proposals, rejections and the
+   unchanged handoff notice, with a manual "Run intelligence pass" button.
+4. **Stale/duplicate proof.** Running against cached bars returned Strategy A's existing duplicate for the newest bar
+   (`signal_A_1794862800`) and recorded no second run; the unit tests cover stale rejection and per-bar dedupe.
+5. **Cloud verification.** A one-off session (`sess_00vrpqj29qy2onank87i`, 1.11 credits) ran the Market Intelligence
+   Agent with the vault attached and no local dependency: 75 read-only moomoo tools (69 quote + 7 read/sim tools), all
+   quotes stale at the 2026-11-16 close, no proposal emitted, 5829922 visible, zero errors. It also corrected the schema:
+   `ktype=7` is 15-minute, `ktype=8` is 30-minute (the local importer already used 8).
+6. **Scheduling.** `create_forward_schedule` supports cron/once/interval/manual with timezone and concurrency limits but
+   requires a forward template and identity, neither of which exists. The cloud environment has no network egress to the
+   local backend, so a scheduled cloud run cannot update the database or dashboard. Nothing was scheduled.
+7. **Mock handoff verified.** A proposal-shaped SPY intent was pushed through the deterministic gate before the open:
+   `POST /api/risk/check-order` (shadow) returned `allowed=false` with 6 critical violations (data age 56,668 s vs 900 s
+   limit, zero equity snapshot, −100 % day P&L, drawdown halt, weight/exposure), and `POST /api/execution/evaluate`
+   returned `allowed=false` (account not yet agent-verified, stale bars, no cash snapshot). `paper_orders` and
+   `execution_fills` stayed 0 → 0 across both calls. The delivery-disabled path (checks pass → `blocked_disabled`,
+   decision recorded, broker never called) is covered by the existing mock tests
+   (`test_delivery_disabled_records_intent_but_sends_nothing`, `test_submit_stays_blocked_even_with_the_token` and
+   `tests/test_execution_api.py`); the live submit endpoint remains operator-gated and 503s locally.
+8. **Tests.** `python -m pytest tests -q` → **142 passed** (7 new intelligence tests); `npx tsc -b` clean.

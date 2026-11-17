@@ -23,7 +23,7 @@ Moomoo × Qoder AI Trading Agent Challenge (17–28 Nov 2026).
 | Paper execution engine | Implemented, gated off by default, mock-tested | `backend/app/execution.py`, `test_execution.py` (31), `test_execution_api.py` (13) |
 | Paper order routing | Deliberately gated: tickets only; nothing sent | `delivery_enabled=false`, no orders submitted |
 | Session calendar (4:00–20:00 ET, holidays, early closes) | Implemented, tested | `backend/app/market_calendar.py`, `test_market_calendar.py` (16) |
-| Cloud agents | Read-only vault session verified earlier; no recurring deployment | Agent Operations page |
+| Cloud agents | Two roles configured: Market Intelligence Agent (read-only) and Paper Execution Agent (order tools denied); no schedule, no deployment | `docs/two-agent-architecture.md`, Agent Operations page |
 | Signal-only scheduled job | Implemented, verified locally (idempotent); schedule not created | `backend/app/signal_runner.py`, `test_signal_runner.py`, `docs/cloud-schedule.md` |
 | Decisions / rule source of truth | Written | `DECISIONS.md` |
 | Submission readiness report | Written (status, blockers, open questions, evidence) | `docs/submission-readiness.md` |
@@ -124,6 +124,7 @@ curl -X POST http://127.0.0.1:8000/api/data/import
 `POST /api/data/import` · `GET /api/data/coverage` · `GET /api/strategies` · `GET /api/strategies/A?symbol=` · `GET /api/strategies/{key}/signals` · `POST /api/signals/run` ·
 `GET /api/backtests` · `POST /api/backtests/run` · `GET /api/backtests/{id}` · `GET /api/risk` ·
 `POST /api/risk/kill-switch` · `POST /api/risk/check-order` · `GET /api/journal` · `GET /api/agents` ·
+`POST /api/agents/intelligence/run` ·
 `GET /api/intelligence`
 
 `POST /api/risk/check-order` evaluates an intent and logs the decision; it never sends an order.

@@ -10,7 +10,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import accounts, backtests, enhanced_momentum, execution, market_calendar, market_data, moomoo, news_hunter, risk, signal_runner, strategy_noise_band as strat, watchdog
+from . import accounts, backtests, enhanced_momentum, execution, market_calendar, market_data, market_intelligence, moomoo, news_hunter, risk, signal_runner, strategy_noise_band as strat, watchdog
 from .config import settings
 from .db import init_db, session
 
@@ -77,6 +77,21 @@ SEED_AGENTS = [
         "credits": 2.51,
         "summary": "Vault-authenticated cloud session retrieved quotes, candles, market state and the competition account. Imported from QCA session metadata; exact start time was not captured.",
         "session_id": "sess_00vocutnhz4sgszeqgke",
+        "source": "qca-import",
+    },
+    {
+        "id": "qca_sess_00vrpqj29qy2onank87i",
+        "agent": "market-intelligence",
+        "role": "Market Intelligence Agent",
+        "status": "succeeded",
+        "started_at": "2026-11-17T12:41:02+00:00",
+        "finished_at": "2026-11-17T12:41:45+00:00",
+        "credits": 1.11,
+        "summary": (
+            "One-off vault-backed verification: 75 read-only moomoo tools (69 quote + 7 read/sim), prior-session closes "
+            "declared stale (~15.7 h), no proposal emitted, 5829922 visible, zero errors. Order tools not exposed."
+        ),
+        "session_id": "sess_00vrpqj29qy2onank87i",
         "source": "qca-import",
     },
 ]
@@ -168,6 +183,14 @@ class SignalRunRequest(BaseModel):
     symbols: list[str] = Field(default_factory=lambda: list(settings.universe))
     as_of: datetime | None = None
     refresh: bool = True
+
+
+class IntelligenceRunRequest(BaseModel):
+    symbols: list[str] = Field(default_factory=lambda: list(settings.universe))
+    as_of: datetime | None = None
+    refresh: bool = True
+    include_news: bool = True
+    include_strategy_c: bool = True
 
 
 class KillSwitchRequest(BaseModel):
@@ -468,6 +491,22 @@ def run_signals(request: SignalRunRequest | None = None) -> dict:
         if symbol not in settings.universe:
             raise HTTPException(400, f"{symbol} is outside the configured universe")
     return signal_runner.run_once(now=req.as_of, symbols=list(req.symbols), refresh=req.refresh)
+
+
+@app.post("/api/agents/intelligence/run")
+def run_market_intelligence(request: IntelligenceRunRequest | None = None) -> dict:
+    """One Market Intelligence pass: Strategy A signals, B context, C shadow state, proposals. Never routes an order."""
+    req = request or IntelligenceRunRequest()
+    for symbol in req.symbols:
+        if symbol not in settings.universe:
+            raise HTTPException(400, f"{symbol} is outside the configured universe")
+    return market_intelligence.run_once(
+        now=req.as_of,
+        symbols=list(req.symbols),
+        refresh=req.refresh,
+        include_news=req.include_news,
+        include_strategy_c=req.include_strategy_c,
+    )
 
 
 @app.get("/api/backtests")
@@ -854,20 +893,32 @@ def agents() -> dict:
             "SELECT value FROM system_state WHERE key='deployments'"
         ).fetchone()
     roster = [
-        {"name": "Coordinator", "role": "Orchestration and reporting", "state": "not_deployed"},
-        {"name": "Market Research Agent", "role": "Quotes, candles, market context", "state": "cloud_verified_read_only"},
-        {"name": "News Intelligence Agent", "role": "Catalysts, community sentiment and watchlists via the public moomoo skill feeds", "state": "local_engine_only"},
-        {"name": "Risk Auditor", "role": "Independent validation", "state": "local_engine_only"},
-        {"name": "Execution Component", "role": "Authorized paper orders", "state": "gated_disabled" if not settings.delivery_enabled else "armed_paper"},
+        {
+            "name": "Market Intelligence Agent",
+            "role": "Refreshes SPY/QQQ/IWM data, runs Strategy A signals with Strategy B/C context and emits timestamped proposals",
+            "state": "cloud_verified_read_only",
+        },
+        {
+            "name": "Paper Execution Agent",
+            "role": "Verifies tickets, account and risk facts, reports fills; order submission disabled until authorized",
+            "state": "gated_disabled" if not settings.delivery_enabled else "armed_paper",
+        },
+        {
+            "name": "Risk Engine",
+            "role": "Deterministic pre-trade gate in backend/app/risk.py; not an LLM and not overridable",
+            "state": "local_engine_only",
+        },
     ]
     return {
         "roster": roster,
         "runs": [dict(r) for r in runs],
+        "latest_intelligence": market_intelligence.latest(),
         "deployments": json.loads(deployments["value"]) if deployments else [],
         "connections": {
-            "moomoo_mcp": "configured in Qoder Desktop (read-only use)",
+            "moomoo_mcp": "configured in Qoder Desktop (market-data use only)",
             "qca_vault": "vault_00voc9wsk8uf5ol42nt9",
-            "agent_id": "agent_00vobltbb75s0ery4rsm",
+            "intelligence_agent_id": "agent_00vobltbb75s0ery4rsm",
+            "execution_agent_id": "agent_00vrpgifuhi4gd5os2ff",
             "environment_id": "env_00vobm0gl883md6x7prg (networking limited: no allowed hosts, MCP and package managers disabled)",
             "credential_location": "server-side only",
         },

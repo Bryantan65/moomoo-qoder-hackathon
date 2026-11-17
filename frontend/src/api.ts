@@ -73,6 +73,11 @@ export const api = {
   executionHeartbeat: () =>
     request<ExecutionStatus["scheduler"]>("/execution/heartbeat", withControl({ method: "POST" })),
   agents: () => request<AgentsView>("/agents"),
+  runIntelligence: () =>
+    request<IntelligenceRunResult>("/agents/intelligence/run", {
+      method: "POST",
+      body: JSON.stringify({ refresh: true, include_news: true, include_strategy_c: true }),
+    }),
   intelligence: () => request<IntelligenceView>("/intelligence"),
   refreshIntelligence: () =>
     request<IntelligenceRefreshResult>("/intelligence/refresh", {
@@ -465,8 +470,45 @@ export interface ExecutionStatus {
   note: string;
 }
 
+export interface IntelligenceProposal {
+  ts: string;
+  bar_ts: number;
+  bar_time_et: string | null;
+  symbol: string;
+  side: string;
+  strategy: string;
+  price: number;
+  band_upper: number;
+  band_lower: number;
+  vwap: number | null;
+  sigma: number | null;
+  data_age_seconds: number | null;
+  rationale: string;
+  status: string;
+}
+
+export interface IntelligenceRunResult {
+  status: string;
+  run_id?: string | null;
+  proposals?: IntelligenceProposal[];
+  rejected?: { symbol: string; reason: string; age_seconds?: number | null }[];
+  detail?: string;
+  summary?: string;
+}
+
 export interface AgentsView {
   roster: { name: string; role: string; state: string }[];
+  latest_intelligence: {
+    id: string;
+    status: string;
+    started_at: string;
+    summary: string;
+    source: string;
+    proposals: IntelligenceProposal[];
+    rejected: { symbol: string; reason: string; age_seconds?: number | null }[];
+    bar_time_et: string | null;
+    handoff?: { next: string; execution: string; ticket_path: string } | null;
+  } | null;
   runs: {
     id: string;
     agent: string;

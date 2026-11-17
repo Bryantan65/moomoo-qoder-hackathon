@@ -19,13 +19,33 @@ const STATUS_TONE: Record<string, "green" | "red" | "amber" | "blue" | "gray"> =
 export default function Agents() {
   const [data, setData] = useState<AgentsView | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [running, setRunning] = useState(false);
+  const [runMessage, setRunMessage] = useState<string | null>(null);
 
-  useEffect(() => {
+  const load = () =>
     api
       .agents()
       .then(setData)
       .catch((exc) => setError(exc instanceof Error ? exc.message : String(exc)));
+
+  useEffect(() => {
+    load();
   }, []);
+
+  const runIntelligence = () => {
+    setRunning(true);
+    setRunMessage(null);
+    api
+      .runIntelligence()
+      .then((result) => {
+        setRunMessage(`${result.status}${result.run_id ? ` · ${result.run_id}` : ""}${result.detail ? ` · ${result.detail}` : ""}`);
+        return load();
+      })
+      .catch((exc) => setRunMessage(exc instanceof Error ? exc.message : String(exc)))
+      .finally(() => setRunning(false));
+  };
+
+  const latest = data?.latest_intelligence ?? null;
 
   return (
     <div className="page">
@@ -34,8 +54,9 @@ export default function Agents() {
           <span className="eyebrow">Qoder Cloud Agents</span>
           <h1>Agent Operations</h1>
           <p>
-            Five collaborating roles: Coordinator, Market Research, News Intelligence, Risk Auditor and Execution. Research agents are
-            read-only by policy; only an authorized execution component could route paper orders, and it is disabled.
+            Two operational roles. The Market Intelligence Agent is read-only cloud and local; the Paper Execution Agent verifies
+            tickets and reports fills, with order submission disabled until separately authorized. The deterministic risk engine
+            remains the only approval authority.
           </p>
         </div>
         <Badge tone={data?.deployments.length ? "blue" : "gray"}>{data?.deployments.length ? `${data.deployments.length} deployments` : "no recurring deployments"}</Badge>
@@ -79,6 +100,83 @@ export default function Agents() {
           </Notice>
         </Card>
       </div>
+
+      <Card
+        title="Latest market-intelligence run"
+        action={
+          <button className="btn" onClick={runIntelligence} disabled={running}>
+            {running ? "Running…" : "Run intelligence pass"}
+          </button>
+        }
+      >
+        {runMessage && <Notice tone={runMessage.startsWith("completed") ? "info" : "warn"}>{runMessage}</Notice>}
+        {latest ? (
+          <>
+            <div className="grid grid-3">
+              <div className="band-cell">
+                <span>Status</span>
+                <strong>{latest.status}</strong>
+              </div>
+              <div className="band-cell">
+                <span>Bar (ET)</span>
+                <strong className="mono small">{latest.bar_time_et ?? "—"}</strong>
+              </div>
+              <div className="band-cell">
+                <span>Proposals</span>
+                <strong>{latest.proposals.length}</strong>
+              </div>
+            </div>
+            <p className="small muted" style={{ lineHeight: 1.6 }}>{latest.summary}</p>
+            {latest.proposals.length ? (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Symbol</th>
+                      <th>Side</th>
+                      <th className="num">Price</th>
+                      <th className="num">Band</th>
+                      <th className="num">Age</th>
+                      <th>Rationale</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {latest.proposals.map((p) => (
+                      <tr key={`${p.symbol}-${p.bar_ts}`}>
+                        <td className="mono small">{p.symbol}</td>
+                        <td>
+                          <Badge tone={p.side === "long" ? "green" : "red"}>{p.side}</Badge>
+                        </td>
+                        <td className="num">{p.price}</td>
+                        <td className="num mono small">
+                          {p.band_lower} / {p.band_upper}
+                        </td>
+                        <td className="num">{p.data_age_seconds ?? "—"} s</td>
+                        <td className="small" style={{ maxWidth: 420, lineHeight: 1.55 }}>{p.rationale}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <Empty title="No proposal on this bar">
+                Bars that are stale, inside the band or at the session close produce no proposal. Rejections are recorded.
+              </Empty>
+            )}
+            {latest.rejected.length > 0 && (
+              <p className="mono small muted" style={{ marginBottom: 0 }}>
+                Not proposed: {latest.rejected.map((r) => `${r.symbol}:${r.reason}`).join(" · ")}
+              </p>
+            )}
+            <Notice>
+              Proposals are not tickets. The next step is the deterministic risk engine; the execution engine only creates tickets
+              behind a control token, and delivery is disabled.
+            </Notice>
+          </>
+        ) : (
+          <Empty title="No intelligence run recorded">Run a pass to collect fresh bars, news context and proposals.</Empty>
+        )}
+      </Card>
 
       <Card title="Recorded agent runs" action={<span className="sub">cloud sessions and local signal passes</span>}>
         {data?.runs.length ? (
