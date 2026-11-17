@@ -115,7 +115,7 @@ export default function Overview({ navigate }: { navigate: (route: string) => vo
           hint={
             data?.account.as_of
               ? `${brokerVerified ? "broker-verified, read-only · " : "snapshot "}${relative(data.account.as_of)}`
-              : "no account snapshot yet"
+              : (data?.account.reason ?? "no account snapshot yet")
           }
         />
         <Stat

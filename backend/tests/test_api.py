@@ -58,3 +58,43 @@ def test_risk_rejects_non_paper_modes_and_unknown_data(client):
     assert rules["mode_allowed"]["passed"] is False
     assert rules["data_freshness"]["passed"] is False
     assert rules["execution_gate"]["passed"] is False
+
+
+def test_health_reports_latest_closed_bars_per_timeframe(tmp_path):
+    from datetime import datetime, timezone
+
+    from app import db, main
+
+    path = tmp_path / "trading.db"
+    db.init_db(path)
+    conn = db.connect(path)
+    now = datetime(2026, 11, 17, 17, 0, tzinfo=timezone.utc)  # 12:00 ET, mid-session
+    now_ts = int(now.timestamp())
+    closed_30m = now_ts - 600
+    yesterday_daily = now_ts - 20 * 3600
+    today_daily_future = now_ts + 4 * 3600  # 21:00Z, today's close stamped ahead of RTH
+    conn.executemany(
+        "INSERT INTO bars(symbol, timeframe, ts, open, high, low, close, volume, turnover, source, ingested_at) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        [
+            ("SPY", "30m", closed_30m, 100.0, 100.0, 100.0, 100.0, 1.0, 0.0, "test", now.isoformat()),
+            ("SPY", "1d", yesterday_daily, 100.0, 100.0, 100.0, 100.0, 1.0, 0.0, "test", now.isoformat()),
+            ("SPY", "1d", today_daily_future, 101.0, 101.0, 101.0, 101.0, 1.0, 0.0, "test", now.isoformat()),
+        ],
+    )
+    clocks = main._latest_bar_clocks(conn, now_ts)
+    conn.close()
+
+    assert clocks["30m"]["latest_closed"] == datetime.fromtimestamp(closed_30m, timezone.utc).isoformat()
+    assert clocks["1d"]["latest"] == datetime.fromtimestamp(today_daily_future, timezone.utc).isoformat()
+    assert clocks["1d"]["latest_closed"] == datetime.fromtimestamp(yesterday_daily, timezone.utc).isoformat()
+
+
+def test_missing_equity_reason_names_the_actual_sync_outcome():
+    from app.main import _account_reason
+
+    assert _account_reason([{"total_asset": 1.0}], None) is None
+    assert "No broker sync" in _account_reason([], None)
+    assert "funds unavailable" in _account_reason([], {"error": "funds: permission denied", "snapshot": "skipped"})
+    assert "skipped the funds snapshot" in _account_reason([], {"error": None, "snapshot": "skipped"})
+    assert "returned no account funds" in _account_reason([], {"error": None, "snapshot": "ok"})

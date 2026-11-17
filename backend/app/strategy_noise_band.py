@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from datetime import datetime
+from datetime import date, datetime, time
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
-from . import costs, metrics
+from . import costs, market_calendar, metrics
 
 STRATEGY_KEY = "A"
 STRATEGY_NAME = "ETF Noise-Band Momentum"
@@ -56,6 +56,11 @@ def _session_frame(bars: pd.DataFrame) -> pd.DataFrame:
     frame["session"] = session_ts.dt.date
     frame["tod"] = session_ts.dt.strftime("%H:%M")
     return frame
+
+
+def _final_bar_tod(session: date) -> str:
+    noon = datetime.combine(session, time(12, 0), tzinfo=market_calendar.NY)
+    return market_calendar.session_for(noon).rth_close.strftime("%H:%M")
 
 
 def intraday_vwap(bars: pd.DataFrame) -> pd.DataFrame:
@@ -112,9 +117,11 @@ def build_features(bars: pd.DataFrame, params: Params, vwap_bars: pd.DataFrame |
     grouped = frame.groupby("session", sort=True)
     frame["session_open"] = grouped["open"].transform("first")
     frame["session_close"] = grouped["close"].transform("last")
-    frame["bar_index"] = grouped.cumcount()
-    frame["bars_in_session"] = grouped["close"].transform("size")
-    frame["is_last_bar"] = frame["bar_index"] == frame["bars_in_session"] - 1
+    # The final bar is the one labelled at the calendar's 16:00 close (13:00 on early
+    # closes). Counting bars instead would mark the newest bar of a session that is
+    # still in progress as final and force an intraday exit signal on every run.
+    final_tods = {session: _final_bar_tod(session) for session in frame["session"].unique()}
+    frame["is_last_bar"] = [tod == final_tods[session] for session, tod in zip(frame["session"], frame["tod"])]
 
     prev_close = grouped["session_close"].last().shift(1)
     frame["prev_session_close"] = frame["session"].map(prev_close)

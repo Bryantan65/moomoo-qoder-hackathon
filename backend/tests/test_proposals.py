@@ -10,8 +10,8 @@ from app.db import init_db, session
 from app.execution import ExecutionEngine, MockBroker
 
 TODS = [
-    "09:30", "10:00", "10:30", "11:00", "11:30", "12:00", "12:30",
-    "13:00", "13:30", "14:00", "14:30", "15:00", "15:30",
+    "10:00", "10:30", "11:00", "11:30", "12:00", "12:30", "13:00",
+    "13:30", "14:00", "14:30", "15:00", "15:30", "16:00",
 ]
 NY = "America/New_York"
 
@@ -197,8 +197,10 @@ def test_proposals_exit_held_position_at_the_session_close(monkeypatch, clean_st
     assert exit_row["side"] == "sell"
     assert exit_row["qty"] == pytest.approx(40.0)
     assert exit_row["reason"] == "session_close"
-    assert exit_row["order_type"] == "market"  # the 15:30-labelled close bar is still inside the regular session
-    assert exit_row["limit_price"] is None
+    # The 16:00 bar is stamped at the regular close, so the runner that reads it runs in the
+    # after-hours phase; exits stay allowed but are priced as a limit instead of a market order.
+    assert exit_row["order_type"] == "limit"
+    assert exit_row["limit_price"] == pytest.approx(100.6)
 
 
 def test_proposals_are_empty_when_the_bar_is_stale(monkeypatch, clean_state) -> None:

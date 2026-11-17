@@ -864,3 +864,31 @@ approval, CLI re-login, order authorization).
    --forwarded-allow-ips 127.0.0.1`; otherwise every proxied request appears as loopback and `_require_loopback` on the
    ingest and broker endpoints is bypassed. No trading flag or config value changed.
 
+
+## Session 20 — Live signal, freshness and equity-reason fixes (2026-11-18)
+
+1. **`is_last_bar` now follows the session calendar.** `strategy_noise_band.build_features` marked the newest bar of
+   whatever data it had as final, so every intraday run on 2026-11-17 forced a flat `implied_signal` (SPY 731.01 below a
+   733.034 lower band was reported `flat` at 12:01 ET). The final bar is now the one labelled at
+   `market_calendar.session_for(day).rth_close` (16:00, or 13:00 on early closes); the count-based columns were removed.
+   Complete sessions keep the same final bar as before, so backtest results are unchanged.
+2. **Tests for the calendar rule.** An in-progress session truncated at 12:00 yields `is_last_bar=false` and
+   `implied_signal=long` when the close is above the band; 16:00 and the 2026-11-27 13:00 bar are final; complete
+   sessions match the old count-based labelling exactly; and features for a 12:00 bar are identical with or without
+   later bars. Test fixtures now use the production slot-end labels (10:00 … 16:00) instead of 09:30 … 15:30.
+3. **Daily bars cannot leak into Strategy A.** Today's imported 1d bar is stamped at the 16:00 close, a future timestamp
+   during RTH. A test feeds a poisoned 999.0 daily bar next to a mid-session 30m series and proves the strategy metrics,
+   trade count and buy-and-hold benchmark are unchanged, and that the daily-bar window excludes the future-stamped bar.
+4. **Health freshness per timeframe.** `/api/health` now returns `latest_bars` per timeframe with `latest` and
+   `latest_closed` (bars stamped after now excluded) plus `latest_closed_30m`. `deploy/scripts/opscheck.py` uses
+   `latest_closed_30m`, so a stalled 30m feed fails the market-data check even while the future-stamped daily bar keeps
+   the generic `latest_bar` current.
+5. **Overview equity reason.** When no broker snapshot exists, `/api/overview.account` now carries a `reason` derived from
+   the last `broker_sync_runs` row (no sync yet, funds error, snapshot skipped, or no funds returned); the dashboard shows
+   that text under PAPER EQUITY. No equity, P&L or drawdown is estimated.
+6. **Safety unchanged.** `backend/app/risk.py`, order routing, `config/trading.json` and every execution flag are
+   untouched; no order was placed, modified, cancelled or transferred; no VPS or paid resource was accessed.
+7. **Checks.** `python -m pytest tests -q` → **194 passed** (10 new); `npx tsc -b` clean (exit 0). Browser check of
+   Overview against a local server running this branch rendered PAPER EQUITY and the broker-verified hint; the
+   no-snapshot reason path is covered by unit tests but could not be exercised in the browser without altering the
+   account data.
