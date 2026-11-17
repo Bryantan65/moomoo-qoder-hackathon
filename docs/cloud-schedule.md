@@ -163,3 +163,15 @@ Prompt used by the automation:
 The ingest endpoint anchors freshness on `session_finished_at` (platform event time), not on the `run_ts` the agent
 wrote: the demo run claimed `14:00Z` while the platform event was `12:57:48Z`. A drift greater than 120 s is recorded in
 the summary, and `data_age_seconds` is always recomputed from the bar timestamp.
+
+Cloud numbers are verified against the local calculation before a proposal is stored. `_local_band()` rebuilds the
+bands for the exact bar timestamp from the local 30m cache, and `_verify_against_strategy()` accepts the proposal only
+when all of these hold:
+
+- the local bar exists (otherwise `local_bar_unavailable`, fail-closed);
+- the local rule produces the same side (`strategy_disagrees` otherwise);
+- the cloud price matches the local close within 0.5% (`price_mismatch`);
+- any band/sigma the agent reported matches the local values within 0.5% / 30% (`band_mismatch`).
+
+Accepted proposals carry a `verification` block with the local bands, VWAP and sigma. A cloud agent can therefore
+report bands, but it cannot invent the bar, widen a band or disagree with Strategy A and still be stored.

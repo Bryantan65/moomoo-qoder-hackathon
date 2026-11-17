@@ -7,12 +7,14 @@ import pytest
 
 from app import market_intelligence as mi
 from app.db import init_db, session
+from app.market_intelligence import _local_band as real_local_band
 
 NY = ZoneInfo("America/New_York")
 BAR_ET = datetime(2026, 11, 17, 12, 0, tzinfo=NY)
 BAR_TS = int(BAR_ET.timestamp())
 ANCHOR_TS = BAR_TS + 90
 ANCHOR_ISO = datetime.fromtimestamp(ANCHOR_TS, tz=timezone.utc).isoformat()
+LOCAL_BAND = {"close": 739.9, "band_upper": 735.0, "band_lower": 720.0, "vwap": 730.0, "sigma": 0.01}
 
 
 @pytest.fixture(autouse=True)
@@ -21,6 +23,11 @@ def clean():
     with session() as conn:
         conn.execute("DELETE FROM agent_runs WHERE agent=?", (mi.AGENT,))
         conn.execute("DELETE FROM decisions WHERE actor=?", (mi.AGENT,))
+
+
+@pytest.fixture(autouse=True)
+def local_band(monkeypatch):
+    monkeypatch.setattr(mi, "_local_band", lambda symbol, bar_ts: dict(LOCAL_BAND))
 
 
 def _payload(**overrides) -> dict:
@@ -164,6 +171,61 @@ def test_band_inconsistent_proposal_is_rejected():
     with session() as conn:
         row = conn.execute("SELECT meta_json FROM agent_runs WHERE id=?", (result["run_id"],)).fetchone()
     assert "band_inconsistent" in row["meta_json"]
+
+
+def test_cloud_proposal_must_agree_with_local_strategy(monkeypatch):
+    monkeypatch.setattr(mi, "_local_band", lambda symbol, bar_ts: {**LOCAL_BAND, "band_upper": 745.0})
+    result = mi.ingest_cloud(_payload())
+    assert result["proposals"] == 0
+    with session() as conn:
+        row = conn.execute("SELECT meta_json FROM agent_runs WHERE id=?", (result["run_id"],)).fetchone()
+    assert "strategy_disagrees" in row["meta_json"]
+
+
+def test_missing_local_bar_fails_closed(monkeypatch):
+    monkeypatch.setattr(mi, "_local_band", lambda symbol, bar_ts: None)
+    result = mi.ingest_cloud(_payload())
+    assert result["proposals"] == 0
+    with session() as conn:
+        row = conn.execute("SELECT meta_json FROM agent_runs WHERE id=?", (result["run_id"],)).fetchone()
+    assert "local_bar_unavailable" in row["meta_json"]
+
+
+def test_cloud_band_mismatch_is_rejected():
+    payload = _payload()
+    payload["proposals"][0]["band_upper"] = 725.0
+    result = mi.ingest_cloud(payload)
+    assert result["proposals"] == 0
+    with session() as conn:
+        row = conn.execute("SELECT meta_json FROM agent_runs WHERE id=?", (result["run_id"],)).fetchone()
+    assert "band_mismatch" in row["meta_json"]
+
+
+def test_cloud_price_mismatch_is_rejected():
+    payload = _payload()
+    payload["proposals"][0]["price"] = 760.0
+    result = mi.ingest_cloud(payload)
+    assert result["proposals"] == 0
+    with session() as conn:
+        row = conn.execute("SELECT meta_json FROM agent_runs WHERE id=?", (result["run_id"],)).fetchone()
+    assert "price_mismatch" in row["meta_json"]
+
+
+def test_verified_proposal_records_local_bands():
+    result = mi.ingest_cloud(_payload())
+    assert result["proposals"] == 1
+    with session() as conn:
+        row = conn.execute("SELECT meta_json FROM agent_runs WHERE id=?", (result["run_id"],)).fetchone()
+    assert '"band_check": "verified_against_local"' in row["meta_json"]
+    assert '"local_band_upper": 735.0' in row["meta_json"]
+
+
+def test_local_band_returns_none_without_local_rows(monkeypatch):
+    import pandas as pd
+
+    monkeypatch.setattr(mi, "_local_band", real_local_band)
+    monkeypatch.setattr(mi.market_data, "load_bars", lambda symbol, timeframe: pd.DataFrame())
+    assert mi._local_band("SPY", BAR_TS) is None
 
 
 def test_cloud_proposal_drops_routing_fields():

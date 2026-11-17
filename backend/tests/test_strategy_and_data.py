@@ -229,3 +229,24 @@ def test_funds_snapshot_matches_configured_account(monkeypatch):
     snapshot = accounts.funds_snapshot()
     assert snapshot["total_asset"] == 100_000.0
     assert snapshot["account_id"] == settings.account_id
+
+
+def test_snapshot_as_of_ignores_a_future_bar():
+    from datetime import datetime
+
+    bars = synthetic_bars()
+    last_ts = int(bars["ts"].iloc[-1])
+    future = bars.iloc[[-1]].copy()
+    future["ts"] = int(datetime(2026, 12, 1, 10, 0, tzinfo=NY).timestamp())
+    future["close"] = 999.0
+    future["volume"] = 0.0
+    frame = pd.concat([bars, future], ignore_index=True)
+
+    as_of = datetime.fromtimestamp(last_ts + 60, tz=NY)
+    snap = strat.latest_snapshot(frame, strat.Params(), "SPY", as_of=as_of)
+    assert snap["status"] == "ready"
+    assert snap["ts"] == last_ts
+    assert snap["close"] != 999.0
+
+    naive = strat.latest_snapshot(frame, strat.Params(), "SPY")
+    assert naive["ts"] == future["ts"].iloc[0], "without as_of the caller opts into raw cached bars"

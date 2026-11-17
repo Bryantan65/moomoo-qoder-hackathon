@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+from datetime import datetime
 from typing import Any
 
 import numpy as np
@@ -405,8 +406,15 @@ def run_backtest(
     return {"signals": signals, "trades": trades, "equity": equity_points, "metrics": perf, "diagnostics": diagnostics}
 
 
-def latest_snapshot(bars: pd.DataFrame, params: Params, symbol: str) -> dict:
-    """Current band state and most recent bar decision, for live/shadow monitoring."""
+def latest_snapshot(bars: pd.DataFrame, params: Params, symbol: str, as_of: datetime | None = None) -> dict:
+    """Current band state and most recent bar decision, for live/shadow monitoring.
+
+    ``as_of`` drops bars timestamped after it (60 s clock tolerance). moomoo emits a
+    zero-volume placeholder for the next 30-minute slot while that slot has not
+    opened; without the cutoff it would become the "latest" bar.
+    """
+    if as_of is not None and not bars.empty:
+        bars = bars[bars["ts"] <= int(as_of.timestamp()) + 60]
     frame = build_features(bars, params)
     frame = frame[frame["sigma"].notna()]
     if frame.empty:

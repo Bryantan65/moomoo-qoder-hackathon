@@ -21,6 +21,7 @@ import json
 from datetime import datetime, timezone
 
 import numpy as np
+import pandas as pd
 
 from . import enhanced_momentum as strategy_c
 from . import market_calendar, market_data, news_hunter, signal_runner
@@ -37,6 +38,9 @@ DECISION_KIND = "market_intelligence_run"
 CLOUD_DECISION_KIND = "cloud_intelligence_run"
 MAX_CLOUD_PROPOSAL_AGE_SECONDS = 2700
 ROUTING_FIELDS = ("qty", "quantity", "order_type", "limit_price", "ticket", "order_id", "acc_id")
+BAND_REL_TOLERANCE = 0.005
+SIGMA_REL_TOLERANCE = 0.30
+PRICE_REL_TOLERANCE = 0.005
 
 
 def _iso(value: datetime) -> str:
@@ -309,6 +313,89 @@ def _bar_epoch(raw: dict, bars: dict) -> tuple[int | None, str | None]:
     return (None, "malformed_bar_time") if had_input else (None, "missing_bar_time")
 
 
+def _local_band(symbol: str, bar_ts: int) -> dict | None:
+    """Recompute a bar's bands from local 30m data; None when that bar is not local."""
+    bars = market_data.load_bars(symbol, "30m")
+    if bars is None or bars.empty:
+        return None
+    frame = strat.build_features(bars[bars["ts"] <= bar_ts + 60], strat.Params())
+    row = frame[frame["ts"] == bar_ts]
+    if row.empty:
+        return None
+    last = row.iloc[-1]
+    if pd.isna(last["sigma"]) or pd.isna(last["band_upper"]):
+        return None
+    vwap = None if pd.isna(last["vwap"]) else float(last["vwap"])
+    return {
+        "close": float(last["close"]),
+        "band_upper": float(last["band_upper"]),
+        "band_lower": float(last["band_lower"]),
+        "vwap": vwap,
+        "sigma": float(last["sigma"]),
+    }
+
+
+def _verify_against_strategy(
+    symbol: str, side: str, price: float, bar_ts: int, raw: dict
+) -> tuple[dict | None, dict | None]:
+    """Cloud numeric claims are checked against the local Strategy A calculation.
+
+    A cloud proposal is accepted only when the locally recomputed bands agree with
+    the bar and the local rule produces the same side. Missing local data fails closed.
+    """
+    local = _local_band(symbol, bar_ts)
+    if local is None:
+        return None, {
+            "symbol": symbol,
+            "reason": "local_bar_unavailable",
+            "detail": "local 30m data has no bar at this timestamp; Strategy A cannot be verified",
+        }
+    if side == "long" and not price > local["band_upper"]:
+        return None, {
+            "symbol": symbol,
+            "reason": "strategy_disagrees",
+            "detail": f"close {price} is not above local upper band {local['band_upper']:.4f}",
+        }
+    if side == "short" and not price < local["band_lower"]:
+        return None, {
+            "symbol": symbol,
+            "reason": "strategy_disagrees",
+            "detail": f"close {price} is not below local lower band {local['band_lower']:.4f}",
+        }
+    if local["close"] > 0 and abs(price - local["close"]) / local["close"] > PRICE_REL_TOLERANCE:
+        return None, {
+            "symbol": symbol,
+            "reason": "price_mismatch",
+            "detail": f"cloud price {price} vs local close {local['close']:.4f}",
+        }
+    for field in ("band_upper", "band_lower"):
+        claim = raw.get(field)
+        if isinstance(claim, (int, float)) and not isinstance(claim, bool):
+            base = local[field]
+            if base > 0 and abs(float(claim) - base) / base > BAND_REL_TOLERANCE:
+                return None, {
+                    "symbol": symbol,
+                    "reason": "band_mismatch",
+                    "detail": f"cloud {field} {claim} vs local {base:.4f}",
+                }
+    sigma_claim = raw.get("sigma")
+    if isinstance(sigma_claim, (int, float)) and not isinstance(sigma_claim, bool) and local["sigma"] > 0:
+        if abs(float(sigma_claim) - local["sigma"]) / local["sigma"] > SIGMA_REL_TOLERANCE:
+            return None, {
+                "symbol": symbol,
+                "reason": "band_mismatch",
+                "detail": f"cloud sigma {sigma_claim} vs local {local['sigma']:.6f}",
+            }
+    return {
+        "band_check": "verified_against_local",
+        "local_close": round(local["close"], 4),
+        "local_band_upper": round(local["band_upper"], 4),
+        "local_band_lower": round(local["band_lower"], 4),
+        "local_vwap": None if local["vwap"] is None else round(local["vwap"], 4),
+        "local_sigma": round(local["sigma"], 6),
+    }, None
+
+
 def _normalize_cloud_proposal(
     raw: dict, run_ts: str, anchor_epoch: int, bars: dict
 ) -> tuple[dict | None, dict | None]:
@@ -357,6 +444,10 @@ def _normalize_cloud_proposal(
         if side == "short" and price >= float(lower):
             return None, {"symbol": symbol, "reason": "band_inconsistent", "detail": "short but price not below lower band"}
 
+    verification, problem = _verify_against_strategy(symbol, side, price, bar_ts, raw)
+    if problem:
+        return None, problem
+
     reported_age = raw.get("data_age_seconds", bar.get("age_seconds"))
     reported_age = int(reported_age) if isinstance(reported_age, (int, float)) and not isinstance(reported_age, bool) else None
     age_note = None
@@ -380,6 +471,7 @@ def _normalize_cloud_proposal(
             "status": "proposed_not_routed",
             "source": CLOUD_SOURCE,
             "sizing": "owned by the execution engine; no quantity is proposed here",
+            "verification": verification,
             "cloud_raw": clean,
         },
         None,

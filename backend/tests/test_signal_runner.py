@@ -7,6 +7,7 @@ import pytest
 
 from app import signal_runner
 from app.db import init_db, session
+from app.strategy_noise_band import latest_snapshot as real_latest_snapshot
 
 NY = ZoneInfo("America/New_York")
 NOW = datetime(2026, 11, 17, 11, 0, tzinfo=NY)  # Tuesday, regular session
@@ -31,7 +32,7 @@ def clean_state(monkeypatch: pytest.MonkeyPatch):
 
     monkeypatch.setattr(signal_runner.market_data, "load_bars", bars)
 
-    def snapshot(frame, _params, symbol: str) -> dict:
+    def snapshot(frame, _params, symbol: str, **kwargs) -> dict:
         ts = int(frame["ts"].iloc[-1]) if len(frame) else BAR_TS
         return {
             "symbol": symbol,
@@ -183,3 +184,32 @@ def test_missing_bars_fail_without_fabricating_signals(monkeypatch: pytest.Monke
     assert out["actionable"] is False
     assert _signal_count() == 0
     assert _runs()[0]["status"] == "failed"
+
+
+def test_future_placeholder_bar_is_not_evaluated(monkeypatch: pytest.MonkeyPatch) -> None:
+    """moomoo can return a zero-volume bar labelled for a slot that has not opened."""
+    from datetime import date, timedelta as td
+
+    import pandas as pd
+
+    from tests.test_strategy_and_data import synthetic_bars
+
+    frame = synthetic_bars()
+    last_ts = int(frame["ts"].iloc[-1])
+    placeholder = frame.iloc[[-1]].copy()
+    placeholder["ts"] = int(NOW.timestamp()) + 1800
+    placeholder["close"] = 999.0
+    placeholder["volume"] = 0.0
+    frame = pd.concat([frame, placeholder], ignore_index=True)
+
+    monkeypatch.setattr(signal_runner.market_data, "load_bars", lambda symbol, timeframe: frame)
+    monkeypatch.setattr(signal_runner.strat, "latest_snapshot", real_latest_snapshot)
+
+    snap = signal_runner._snapshot("SPY", NOW)
+    assert snap["ts"] == last_ts
+    assert snap["close"] != 999.0
+
+    out = signal_runner.run_once(now=NOW, symbols=["SPY"], refresh=False)
+    assert out["run_id"] == f"signal_A_{last_ts}"
+    assert out["symbols"][0]["ts"] == last_ts
+    assert all(sig.get("bar_ts") != int(NOW.timestamp()) + 1800 for sig in out["symbols"])
