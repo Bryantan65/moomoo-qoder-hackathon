@@ -1,0 +1,85 @@
+name: tradingdesk
+
+services:
+  backend:
+    build:
+      context: ..
+      dockerfile: deploy/backend/Dockerfile
+    image: tradingdesk-backend:local
+    # Explicit allowlist: the dashboard bcrypt hash and ACME settings are not
+    # visible to the backend process at all.
+    environment:
+      TRADING_DB_PATH: /app/data/trading.db
+      MOOMOO_BIN: moomoo
+      TZ: ${TZ:-America/New_York}
+      MOOMOO_ACCOUNT_ID: ${MOOMOO_ACCOUNT_ID:-5829922}
+      MOOMOO_MARKET_ID: ${MOOMOO_MARKET_ID:-100}
+      MOOMOO_ALLOW_ORDERS: ${MOOMOO_ALLOW_ORDERS:-false}
+      EXECUTION_AUTOMATION: ${EXECUTION_AUTOMATION:-false}
+      CONTROL_TOKEN: ${CONTROL_TOKEN:-}
+      EXECUTION_AGENT_TOKEN: ${EXECUTION_AGENT_TOKEN:-}
+    volumes:
+      - ${DATA_DIR:-../data}:/app/data
+      - ./secrets/moomoo:/home/desk/.moomoo
+      - ../config:/app/config:ro
+    # Loopback only: host scripts (ops check) use it; Caddy reaches it from the host network.
+    ports:
+      - "127.0.0.1:8000:8000"
+    user: "1000:1000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "/app/healthcheck.py"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/web/Dockerfile
+    image: tradingdesk-web:local
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in deploy/.env}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in deploy/.env}
+      BASIC_AUTH_USER: ${BASIC_AUTH_USER:?set BASIC_AUTH_USER in deploy/.env}
+      BASIC_AUTH_HASH: ${BASIC_AUTH_HASH:?set BASIC_AUTH_HASH in deploy/.env}
+    # Host networking lets Caddy bind 80/443 and reach the backend on loopback.
+    # Consequence: proxied requests reach FastAPI from 127.0.0.1, so uvicorn must run
+    # with --proxy-headers --forwarded-allow-ips 127.0.0.1 or the loopback-only
+    # ingest/broker guards see every remote caller as local (see deploy/README.md §8).
+    network_mode: host
+    depends_on:
+      backend:
+        condition: service_healthy
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --no-check-certificate --header=\"Host: $${DOMAIN}\" -O /dev/null https://127.0.0.1/healthz"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  caddy_data:
+  caddy_config:

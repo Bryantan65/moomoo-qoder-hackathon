@@ -65,6 +65,9 @@ export const api = {
   checkOrder: (payload: OrderCheckPayload) =>
     request<OrderCheck>(`/risk/check-order`, { method: "POST", body: JSON.stringify(payload) }),
   journal: () => request<JournalView>("/journal"),
+  broker: () => request<BrokerView>("/broker"),
+  brokerSync: () => request<BrokerSyncResult>("/broker/sync", { method: "POST" }),
+  brokerReconcile: () => request<BrokerReconciliation>("/broker/reconcile", { method: "POST" }),
   execution: () => request<ExecutionStatus>("/execution"),
   executionProposals: () => request<ExecutionProposalsResult>("/execution/proposals", { method: "POST" }),
   executionEvaluate: (intent: ExecutionIntentPayload) =>
@@ -117,6 +120,8 @@ export interface Overview {
     market_value: number | null;
     buying_power: number | null;
     as_of: string | null;
+    source?: string | null;
+    read_only?: boolean;
   };
   pnl: { cumulative: number | null; cumulative_pct: number | null; drawdown: number | null; note: string };
   equity_curve: { ts: string; equity: number }[];
@@ -343,7 +348,121 @@ export interface JournalView {
   account_checks: { account_id: string; ts: string; passed: number; detail: string }[];
   paper_orders: ExecutionOrder[];
   paper_fills: ExecutionFill[];
+  broker_orders: BrokerOrder[];
+  broker_fills: BrokerFill[];
+  broker_sync: BrokerSyncRun | null;
+  broker_reconciliation: BrokerReconciliation | null;
+  broker_note?: string;
   note: string;
+}
+
+export interface BrokerOrder {
+  broker_order_id: string;
+  symbol: string;
+  stock_name: string;
+  side: string;
+  qty: number;
+  order_type: string;
+  status: string;
+  status_code: number;
+  cum_qty: number;
+  avg_fill_price: number | null;
+  remark: string;
+  create_ts: string;
+  update_ts: string | null;
+  create_us: number;
+  observed_at: string;
+}
+
+export interface BrokerFill {
+  broker_order_id: string;
+  symbol: string;
+  side: string;
+  qty: number;
+  price: number;
+  filled_ts: string;
+  filled_us: number;
+  fee: number | null;
+  fee_source: string;
+  observed_at: string;
+}
+
+export interface BrokerSyncRun {
+  ts: string;
+  status: string;
+  orders_seen: number;
+  orders_new: number;
+  fills_seen: number;
+  fills_new: number;
+  snapshot: string;
+  error: string | null;
+  duration_ms: number;
+}
+
+export interface BrokerPosition {
+  symbol: string;
+  qty: number;
+  qty_avbl?: number | null;
+  cost_price?: number | null;
+  cur_price?: number | null;
+  market_value?: number | null;
+  profit?: number | null;
+  today_turnover?: number | null;
+}
+
+export interface BrokerReconciliation {
+  ts: string;
+  status: string;
+  routing: string;
+  detail: {
+    read_only: boolean;
+    broker_as_of?: string;
+    broker_positions: { symbol: string; qty: number }[];
+    engine_ledger_positions: { symbol: string; qty: number }[];
+    position_mismatches: { symbol: string; broker_qty: number; ledger_qty: number }[];
+    broker_orders_not_routed_by_engine: string[];
+    engine_orders_missing_at_broker: string[];
+    cash_drift: number | null;
+    agent_cash: { total_asset: number | null; cash: number | null; reported_at: string } | null;
+    counts: { broker_orders: number; engine_orders: number; supervised_unrouted: number };
+    note: string;
+  };
+}
+
+export interface BrokerView {
+  account: {
+    account_id: string;
+    market: string;
+    as_of: string;
+    total_asset: number | null;
+    cash: number | null;
+    market_value: number | null;
+    buying_power: number | null;
+    positions: BrokerPosition[];
+    pnl_vs_start: number | null;
+    source: string;
+    read_only: boolean;
+  } | null;
+  orders: BrokerOrder[];
+  fills: BrokerFill[];
+  sync: BrokerSyncRun | null;
+  reconciliation: BrokerReconciliation | null;
+  fees_reported: boolean;
+  note: string;
+  paper_only: boolean;
+}
+
+export interface BrokerSyncResult {
+  status: string;
+  account_id: string;
+  synced_at: string;
+  orders: { seen: number; new: number };
+  fills: { seen: number; new: number };
+  snapshot: string;
+  reconciliation: BrokerReconciliation | null;
+  errors: string[];
+  duration_ms: number;
+  read_only: boolean;
 }
 
 export interface ExecutionIntentPayload {

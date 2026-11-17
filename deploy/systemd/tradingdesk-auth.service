@@ -1,0 +1,9 @@
+[Unit]
+Description=Moomoo CLI token keepalive (read-only status check)
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/tradingdesk/deploy
+ExecStart=/usr/bin/docker compose exec -T backend moomoo auth status --format json
+TimeoutStartSec=120
+Nice=10

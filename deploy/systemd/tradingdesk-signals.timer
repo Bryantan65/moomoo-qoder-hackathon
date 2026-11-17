@@ -1,0 +1,14 @@
+[Unit]
+Description=Strategy A signals one minute after each completed 30m RTH bar (America/New_York)
+
+[Timer]
+# 10:01 ET evaluates the 09:30-10:00 bar; 16:01 evaluates the close bar (signal only, past the entry cutoff).
+# The runner itself rejects stale bars and no-ops on holidays, so early-close days and holidays are safe.
+OnCalendar=Mon..Fri *-*-* 10:01,10:31,11:01,11:31,12:01,12:31,13:01,13:31,14:01,14:31,15:01,15:31,16:01 America/New_York
+Persistent=true
+AccuracySec=1s
+RandomizedDelaySec=0
+Unit=tradingdesk-signals.service
+
+[Install]
+WantedBy=timers.target

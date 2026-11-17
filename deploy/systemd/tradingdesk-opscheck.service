@@ -1,0 +1,9 @@
+[Unit]
+Description=Read-only desk health check (missed runs, stale data, service failure)
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/tradingdesk/alert.env
+ExecStart=/usr/bin/python3 /opt/tradingdesk/deploy/scripts/opscheck.py
+TimeoutStartSec=120
+Nice=10

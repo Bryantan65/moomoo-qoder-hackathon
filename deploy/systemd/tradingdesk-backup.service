@@ -1,0 +1,12 @@
+[Unit]
+Description=Nightly SQLite backup with integrity check
+Requires=docker.service
+After=tradingdesk.service
+OnFailure=tradingdesk-alert@%N.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/tradingdesk/alert.env
+ExecStart=/opt/tradingdesk/deploy/scripts/backup.sh
+TimeoutStartSec=600
+Nice=10

@@ -1,0 +1,13 @@
+[Unit]
+Description=Keep the moomoo CLI session warm during extended market hours
+
+[Timer]
+# Access tokens are short-lived; the CLI refreshes on use. Running a read-only command every
+# 20 minutes keeps it current while the market is open.
+OnCalendar=Mon..Fri 07..19:00/20 America/New_York
+Persistent=false
+AccuracySec=30s
+Unit=tradingdesk-auth.service
+
+[Install]
+WantedBy=timers.target

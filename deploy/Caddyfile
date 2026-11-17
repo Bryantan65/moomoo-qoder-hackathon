@@ -1,0 +1,42 @@
+{
+	email {$ACME_EMAIL}
+	admin off
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	# Unauthenticated liveness probe for the host-side ops check and an external monitor.
+	# It exposes nothing beyond "the web tier answered".
+	route /healthz {
+		respond "ok" 200
+	}
+
+	route {
+		basic_auth {
+			{$BASIC_AUTH_USER} {$BASIC_AUTH_HASH}
+		}
+
+		handle /api/* {
+			# Proxied requests reach the backend from 127.0.0.1, so uvicorn MUST run with
+			# --proxy-headers --forwarded-allow-ips 127.0.0.1 (see deploy/README.md §8).
+			# Without those flags every caller looks like loopback and the loopback-only
+			# ingest and broker guards are bypassed.
+			reverse_proxy 127.0.0.1:8000
+		}
+
+		handle {
+			root * /srv
+			try_files {path} /index.html
+			file_server
+		}
+	}
+}

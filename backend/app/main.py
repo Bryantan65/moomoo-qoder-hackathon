@@ -10,7 +10,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import accounts, backtests, cloud_schedule, enhanced_momentum, execution, market_calendar, market_data, market_intelligence, moomoo, news_hunter, risk, signal_runner, strategy_noise_band as strat, watchdog
+from . import accounts, backtests, broker_sync, cloud_schedule, enhanced_momentum, execution, market_calendar, market_data, market_intelligence, moomoo, news_hunter, risk, signal_runner, strategy_noise_band as strat, watchdog
 from .config import settings
 from .db import init_db, session
 
@@ -362,6 +362,11 @@ def config() -> dict:
 @app.get("/api/overview")
 def overview() -> dict:
     with session() as conn:
+        broker_rows = conn.execute(
+            "SELECT ts, total_asset, cash, market_value, buying_power FROM broker_accounts "
+            "WHERE account_id=? ORDER BY ts, id",
+            (settings.account_id,),
+        ).fetchall()
         snapshots = conn.execute(
             "SELECT ts, total_asset, cash, market_value, buying_power FROM account_snapshots ORDER BY ts"
         ).fetchall()
@@ -372,10 +377,14 @@ def overview() -> dict:
         open_risk = conn.execute(
             "SELECT COUNT(*) AS n FROM risk_events WHERE resolved=0 AND severity IN ('critical','high')"
         ).fetchone()["n"]
-    latest = snapshots[-1] if snapshots else None
+    # Broker-verified observations win over the legacy funds snapshot: they are pulled read-only
+    # from the same account and carry positions, so equity and P&L cannot drift from the broker.
+    series = broker_rows or snapshots
+    source = "moomoo-broker-sync" if broker_rows else ("account-snapshot" if snapshots else None)
+    latest = series[-1] if series else None
     initial = 100_000.0
     total = latest["total_asset"] if latest and latest["total_asset"] is not None else None
-    peak = max((s["total_asset"] for s in snapshots if s["total_asset"] is not None), default=None)
+    peak = max((s["total_asset"] for s in series if s["total_asset"] is not None), default=None)
     return {
         "account": {
             "account_id": settings.account_id,
@@ -385,14 +394,20 @@ def overview() -> dict:
             "market_value": latest["market_value"] if latest else None,
             "buying_power": latest["buying_power"] if latest else None,
             "as_of": latest["ts"] if latest else None,
+            "source": source,
+            "read_only": True,
         },
         "pnl": {
             "cumulative": (total - initial) if total is not None else None,
             "cumulative_pct": ((total / initial) - 1) if total is not None else None,
             "drawdown": ((total / peak) - 1) if total is not None and peak else None,
-            "note": "Paper account is flat; snapshot-derived values only, no synthetic P&L.",
+            "note": (
+                "Broker-verified equity from the read-only moomoo sync; nothing is estimated."
+                if broker_rows
+                else "Snapshot-derived values only; nothing is estimated."
+            ),
         },
-        "equity_curve": [{"ts": s["ts"], "equity": s["total_asset"]} for s in snapshots if s["total_asset"] is not None],
+        "equity_curve": [{"ts": s["ts"], "equity": s["total_asset"]} for s in series if s["total_asset"] is not None],
         "recent_decisions": [dict(d) for d in decisions],
         "agent_health": {row["status"]: row["n"] for row in agents},
         "open_risk_events": open_risk,
@@ -537,7 +552,10 @@ def ingest_cloud_intelligence(request: CloudIntelligenceIngestRequest, http_requ
 
 @app.get("/api/backtests")
 def list_backtests(limit: int = 30) -> list[dict]:
-    return backtests.list_runs(limit=min(limit, 200))@app.get("/api/backtests/{run_id}")
+    return backtests.list_runs(limit=min(limit, 200))
+
+
+@app.get("/api/backtests/{run_id}")
 def get_backtest(run_id: str) -> dict:
     run = backtests.get_run(run_id)
     if not run:
@@ -840,6 +858,37 @@ def execution_heartbeat() -> dict:
     return execution.scheduler_health()
 
 
+@app.get("/api/broker")
+def broker_state() -> dict:
+    """Latest read-only broker observations. Does not call the broker."""
+    return broker_sync.latest()
+
+
+def _require_loopback(request: Request, what: str) -> None:
+    client = request.client.host if request.client else ""
+    if client not in {"127.0.0.1", "::1"}:
+        raise HTTPException(403, f"{what} is local-only")
+
+
+@app.post("/api/broker/sync")
+def broker_sync_now(http_request: Request) -> dict:
+    """Pull funds, positions and order history read-only from the local moomoo CLI and store observations."""
+    _require_loopback(http_request, "broker sync")
+    try:
+        return broker_sync.sync()
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except moomoo.MoomooError as exc:
+        raise HTTPException(503, str(exc)[:500]) from exc
+
+
+@app.post("/api/broker/reconcile")
+def broker_reconcile(http_request: Request) -> dict:
+    """Recompare the last stored broker book with the engine ledger. No broker call, no orders."""
+    _require_loopback(http_request, "broker reconciliation")
+    return broker_sync.reconcile_only()
+
+
 def require_agent_token(x_agent_token: str | None = Header(default=None)) -> None:
     """Agent-reported facts are a trust boundary: a shared secret must be configured and presented."""
     expected = settings.agent_token
@@ -896,6 +945,16 @@ def journal(limit: int = 100) -> dict:
         checks = conn.execute("SELECT * FROM account_checks ORDER BY ts DESC LIMIT 10").fetchall()
         orders = conn.execute("SELECT * FROM paper_orders ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
         fills = conn.execute("SELECT * FROM execution_fills ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    broker = broker_sync.latest()
+    if broker["orders"]:
+        note = (
+            f"{len(broker['orders'])} broker-confirmed supervised order(s) are listed under Broker trades. "
+            f"The automated execution engine has routed {len(orders)} order(s); delivery remains disabled."
+        )
+    elif orders:
+        note = "Paper orders listed here are competition paper records only; none were routed to live trading."
+    else:
+        note = "No paper orders recorded yet. Delivery is disabled until explicit authorization."
     return {
         "decisions": [dict(d) for d in decisions],
         "backtest_trades": [dict(t) for t in trades],
@@ -903,11 +962,12 @@ def journal(limit: int = 100) -> dict:
         "account_checks": [dict(c) for c in checks],
         "paper_orders": [dict(o) for o in orders],
         "paper_fills": [dict(f) for f in fills],
-        "note": (
-            "Paper orders listed here are competition paper records only; none were routed to live trading."
-            if orders
-            else "No paper orders recorded yet. Delivery is disabled until explicit authorization."
-        ),
+        "broker_orders": broker["orders"],
+        "broker_fills": broker["fills"],
+        "broker_sync": broker["sync"],
+        "broker_reconciliation": broker["reconciliation"],
+        "broker_note": broker["note"],
+        "note": note,
     }
 
 

@@ -3,13 +3,14 @@ import { api, type JournalView } from "../api";
 import { Badge, Card, Empty, Notice } from "../components";
 import { money, signedPct, tsDateTime } from "../format";
 
-type TabKey = "decisions" | "backtest" | "shadow" | "paper" | "checks";
+type TabKey = "decisions" | "backtest" | "shadow" | "paper" | "broker" | "checks";
 
 const TABS: { key: TabKey; label: string }[] = [
   { key: "decisions", label: "Decisions" },
   { key: "backtest", label: "Backtest trades" },
   { key: "shadow", label: "Shadow trades" },
   { key: "paper", label: "Paper orders" },
+  { key: "broker", label: "Broker trades" },
   { key: "checks", label: "Account checks" },
 ];
 
@@ -32,8 +33,8 @@ export default function Journal() {
           <span className="eyebrow">Complete audit trail</span>
           <h1>Trade Journal</h1>
           <p>
-            Every decision, simulated fill and account check is appended server-side. Simulated backtest trades are segregated from
-            competition paper orders so the two can never be conflated.
+            Every decision, simulated fill, broker-confirmed trade and account check is appended server-side. Simulated backtest
+            trades, engine paper orders and read-only broker observations each keep their own ledger so they can never be conflated.
           </p>
         </div>
         <Badge tone="blue">append-only records</Badge>
@@ -218,6 +219,67 @@ export default function Journal() {
           ) : (
             <Empty title="No paper orders">
               The competition account has placed zero orders. Delivery stays disabled until you explicitly authorize it.
+            </Empty>
+          )
+        )}
+
+        {tab === "broker" && (
+          data?.broker_orders.length ? (
+            <>
+              <Notice tone="warn">
+                Broker-confirmed orders imported read-only from moomoo. These were supervised/manual (not routed by the automated
+                execution engine), so they are stored separately from paper orders and never counted as engine fills.
+                {data.broker_sync ? ` Last sync ${tsDateTime(data.broker_sync.ts)} (${data.broker_sync.status}).` : ""}
+              </Notice>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Filled / updated</th>
+                      <th>Broker id</th>
+                      <th>Symbol</th>
+                      <th>Side</th>
+                      <th className="num">Qty</th>
+                      <th className="num">Filled qty</th>
+                      <th className="num">Avg fill</th>
+                      <th>Status</th>
+                      <th>Type</th>
+                      <th>Remark</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.broker_orders.map((o) => (
+                      <tr key={o.broker_order_id}>
+                        <td className="mono">{tsDateTime(o.update_ts ?? o.create_ts)}</td>
+                        <td className="mono small">{o.broker_order_id}</td>
+                        <td className="mono">{o.symbol}</td>
+                        <td>
+                          <Badge tone={o.side === "buy" ? "green" : "red"}>{o.side}</Badge>
+                        </td>
+                        <td className="num">{o.qty}</td>
+                        <td className="num">{o.cum_qty}</td>
+                        <td className="num">{o.avg_fill_price !== null ? money(o.avg_fill_price) : "—"}</td>
+                        <td>
+                          <Badge tone={o.status === "filled" ? "green" : o.status === "failed" ? "red" : "gray"}>
+                            {o.status.replaceAll("_", " ")}
+                          </Badge>
+                        </td>
+                        <td className="mono small">{o.order_type}</td>
+                        <td className="mono small">{o.remark || "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="small muted" style={{ marginTop: 12 }}>
+                Aggregate fills as reported by the simulation API (one row per order, cumulative quantity). Fees are not reported by the
+                simulation API, so no fee is shown rather than an estimate.
+              </p>
+            </>
+          ) : (
+            <Empty title="No broker-observed orders">
+              Sync the broker from the Execution Desk to import read-only order history for the competition account. Supervised trades
+              appear here, separately from engine paper orders.
             </Empty>
           )
         )}
