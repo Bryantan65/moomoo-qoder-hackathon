@@ -6,7 +6,11 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any
 
+import logging
+
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -139,6 +143,17 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Trading Intelligence API", version="0.1.0", lifespan=lifespan)
+
+_agent_log = logging.getLogger("uvicorn.error")
+
+
+@app.exception_handler(RequestValidationError)
+async def _log_agent_validation_errors(request: Request, exc: RequestValidationError):
+    """Agent payload rejections are logged by field location and message only, never by value."""
+    if request.url.path.startswith("/api/execution/"):
+        problems = [f"{'.'.join(str(part) for part in err.get('loc', ()))}: {err.get('msg')}" for err in exc.errors()][:20]
+        _agent_log.warning("422 on %s: %s", request.url.path, "; ".join(problems))
+    return await request_validation_exception_handler(request, exc)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -991,6 +1006,7 @@ def execution_agent_state(request: AgentStateRequest) -> dict:
 
 def _aware_iso(moment: datetime) -> str:
     if moment.tzinfo is None:
+        _agent_log.warning("422 on /api/execution/agent-state: orders_since has no timezone")
         raise HTTPException(status_code=422, detail="orders_since must include a timezone")
     return moment.isoformat()
 
