@@ -44,12 +44,15 @@ def check(now: datetime | None = None, engine: execution.ExecutionEngine | None 
         created = engine.flatten_eod(now=now)
     positions = {s: row for s, row in engine.broker.positions().items() if abs(float(row.get("qty") or 0.0)) > 1e-9}
     late = now >= close - ESCALATE_BEFORE_CLOSE
-    critical = late and (bool(positions) or not fresh)
-    if critical and not fresh:
+    known_flat = not fresh and _flat_since_last_snapshot(positions)
+    critical = late and (bool(positions) or (not fresh and not known_flat))
+    if known_flat and not positions:
+        reason = "flat: the last broker snapshot showed no positions and no ticket or fill has happened since"
+    elif critical and not fresh:
         reason = f"broker state {'missing' if age is None else f'{age:.0f}s old'} near the close; cannot confirm flat"
     elif critical:
         reason = f"positions still open at {now.strftime('%H:%M')} ET (close {close.strftime('%H:%M')}): {sorted(positions)}"
-    else:
+    elif not (known_flat and not positions):
         reason = "flat" if not positions else f"exit tickets queued for {sorted(positions)}"
     if critical:
         execution._event("execution", "flatten_watch", "critical", reason)
@@ -62,6 +65,23 @@ def check(now: datetime | None = None, engine: execution.ExecutionEngine | None 
         "window": window,
         "flatten": created,
     }
+
+
+def _flat_since_last_snapshot(positions: dict) -> bool:
+    """An old snapshot still proves flat when it showed no positions and nothing could have changed since:
+    no open ticket and no fill reported after it. Positions only change through tickets (manual broker actions
+    by the owner are outside the desk and show up in the next snapshot)."""
+    if positions:
+        return False
+    snapshot = execution._state_updated("execution.broker_positions")
+    if snapshot is None:
+        return False
+    if execution._open_tickets():
+        return False
+    last_fill = execution._state(execution.LAST_FILL_REPORT_KEY)
+    if last_fill and datetime.fromisoformat(last_fill).astimezone(snapshot.tzinfo) > snapshot:
+        return False
+    return True
 
 
 def main() -> int:

@@ -1073,3 +1073,7 @@ Recorded from the VPS database and API log. Paper account 5829922; nothing was e
    designed safeguard. Fix: a broker snapshot older than the latest agent-reported fill counts as stale
    (`execution.last_fill_report_at`), so flatten, cycle and evaluation wait for the agent's next post. The regression
    test fails on the previous code. 232 passed.
+9. **False "cannot confirm flat" after the close, fixed.** No agent run follows 15:52, so from 16:00 the watchdog's
+   snapshot was older than 180 s and it escalated although the account was flat. An old snapshot now confirms flat
+   when it showed no positions, no ticket is open and no fill was reported after it. It still escalates when the
+   snapshot shows positions, a ticket is open, or a fill came later (the stale-state test now has a later fill). 234 passed.
