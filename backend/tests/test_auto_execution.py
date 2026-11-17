@@ -526,3 +526,36 @@ def test_preflight_passes_with_the_real_us_stock_permission(auto) -> None:
     )
     preflight = _engine().preflight()
     assert preflight["passed"], [row for row in preflight["checks"] if not row["passed"]]
+
+
+# --------------------------------------------------------------------------- snapshot older than a reported fill
+
+
+def test_snapshot_taken_before_a_reported_fill_is_unusable_until_the_next_post(auto) -> None:
+    """2026-11-17 15:45 ET: the flatten watchdog used the 15:42 snapshot (still short) after the covers had filled
+    and queued a second set of buy-to-cover tickets. A snapshot older than the latest reported fill must not be used."""
+    at = datetime(2026, 11, 17, 15, 41, tzinfo=NY)
+    _bar("SPY", 100.0, at)
+    _agent_state(positions={"SPY": {"qty": -30, "avg_price": 100.0}}, at=at)
+    engine = _engine()
+    first = engine.flatten_eod(now=at)
+    key0 = "eod-2026-11-17-SPY-s0"
+    assert first["results"][0]["submit"] == "approved_pending_dispatch"
+    execution.claim_tickets("agent", now=at, engine=engine)
+    execution.record_report(key0, {"status": "filled", "filled_qty": 30, "avg_price": 100.0, "broker_order_id": "SIM-C"})
+
+    # Watchdog three minutes later, before the agent posts again: the snapshot still says short 30.
+    later = at + timedelta(minutes=4)
+    assert engine.broker.state_age_seconds(later) is None
+    again = engine.flatten_eod(now=later)
+    assert again["status"] == "stale_state"
+    with session() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM paper_orders WHERE idempotency LIKE 'eod-2026-11-17-SPY-s1%'").fetchone()[0] == 0
+
+    # The agent's next post (flat) restores normal operation and nothing is queued.
+    _agent_state(positions={}, at=datetime.now(NY) + timedelta(seconds=1))
+    _stamp_state(later)
+    with session() as conn:
+        conn.execute("UPDATE system_state SET value=? WHERE key=?", ((at + timedelta(minutes=1)).astimezone(timezone.utc).isoformat(), execution.LAST_FILL_REPORT_KEY))
+    assert engine.broker.state_age_seconds(later) is not None
+    assert engine.flatten_eod(now=later)["results"] == []

@@ -69,6 +69,9 @@ def _utc_iso(moment: datetime | None = None) -> str:
     return (moment or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
 
 
+LAST_FILL_REPORT_KEY = "execution.last_fill_report_at"
+
+
 def dispatch_setting(key: str) -> float:
     configured = (settings.raw.get("execution") or {}).get("dispatch") or {}
     return float(configured.get(key, DISPATCH_DEFAULTS[key]))
@@ -254,11 +257,18 @@ class McpTicketBroker:
     dispatch = "ticket"
 
     def state_age_seconds(self, now: datetime | None = None) -> float | None:
-        """Age of the oldest broker fact the engine relies on (account, cash, positions)."""
+        """Age of the oldest broker fact the engine relies on (account, cash, positions).
+
+        None (= unusable) when the snapshot predates a fill the agent reported afterwards: its positions are then
+        out of date however recent it is. Acting on it once produced a second set of flatten tickets for positions
+        that had already been covered (2026-11-17 15:45 ET). The agent's next state post clears this."""
         stamps = [_state_updated(key) for key in ("execution.account", "execution.cash", "execution.broker_positions")]
         if any(stamp is None for stamp in stamps):
             return None
         oldest = min(stamps)  # type: ignore[type-var]
+        last_fill = _state(LAST_FILL_REPORT_KEY)
+        if last_fill and datetime.fromisoformat(last_fill).astimezone(timezone.utc) > oldest:
+            return None
         current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
         return max(0.0, (current - oldest).total_seconds())
 
@@ -1294,6 +1304,7 @@ def record_report(idempotency: str, report: dict) -> dict:
             raise ValueError(f"reported filled_qty {reported:g} exceeds ticket qty {order_qty:g}")
         delta = reported - previous
         if delta > 1e-9:
+            _set_state(LAST_FILL_REPORT_KEY, _utc_iso())  # broker snapshots taken before this fill are now stale
             price = float(report.get("avg_price") or order.get("avg_fill_price") or order.get("limit_price") or 0.0)
             if price <= 0:
                 raise ValueError("avg_price is required for a fill report")
