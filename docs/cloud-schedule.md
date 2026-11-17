@@ -1,165 +1,121 @@
-# Scheduled signal-only runs
+# Cloud intelligence schedule — prepared, not activated
 
-Status: **implemented and verified locally; no cloud schedule has been created.** Creating a Qoder Cloud Agents
-schedule (or any recurring paid run) requires explicit user approval — see `DECISIONS.md` §7.
+Status: **not created**. `create_forward_schedule` requires a forward template, an identity and an environment; no
+forward template or identity exists in this workspace, so activation is blocked on more than approval. This page
+records the exact payload to submit once those exist.
 
-## Audit (2026-11-17, read-only)
+## Why the integration is pull-based
 
-| Resource | Result |
-| --- | --- |
-| Forward schedules | none (`list_forward_schedules` → empty) |
-| Forward templates | none |
-| Forward environments | none |
-| Cloud environments | 1 — `moomoo-challenge-cloud` (`env_00vobm0gl883md6x7prg`, created 2026-11-16): networking `limited`, `allowed_hosts: []`, `allow_mcp_servers: false`, `allow_package_managers: false`, no packages configured |
-| Agents | 1 — `Market Research Agent` (`agent_00vobltbb75s0ery4rsm`, v2): moomoo MCP read-only, every order/account tool `always_deny` |
-| Vaults | not inspected for this document; a repo token must live in a Vault, never in a template field |
-| Cloud runs | none recorded |
+The cloud session environment (`env_00vobm0gl883md6x7prg`) has `allowed_hosts: []`, MCP and package managers disabled.
+It cannot reach `127.0.0.1:8000`, a LAN address, or any URL. Therefore:
 
-## What the platform supports (from the QCA Forward Schedule API schema)
+```
+Market Intelligence Agent (cloud session)
+        │  final JSON lives in the session's event stream
+        ▼
+Local Qoder automation (pull, every 30 min)
+        │  POST http://127.0.0.1:8000/api/agents/intelligence/ingest   (localhost-only)
+        ▼
+SQLite agent_runs (source=qca-pull) + decisions (kind=cloud_intelligence_run)
+        ▼
+Agent Operations dashboard (badge "cloud pull")
+```
 
-- Trigger types: `cron`, `once`, `interval`, `manual`, with an IANA `timezone` plus optional `start_at` / `stop_at`.
-- `execution`: `session_mode`, `max_concurrent_runs`, `max_attempts` (1–2), `timeout_ms`.
-- A trigger that would exceed `max_concurrent_runs` is recorded as **skipped** (`concurrency_limit_reached`) — runs do
-  not stack.
-- Templates bind an environment, model, tools, skills, MCP servers, vaults and (if needed) GitHub repositories. Creating a
-  template does not start anything.
-- The Qoder **CLI** scheduled-task reference documents 5-field cron in local time with **no 60-minute minimum**, jitter
-  ≤10% of the interval (cap 15 min), 7-day auto-expiry for recurring tasks and a single-process file lock. The earlier
-  "cloud cannot do 30 minutes" claim was incorrect and has been removed from the README.
+Nothing inbound is opened to the cloud. The ingest endpoint rejects non-loopback clients and stores proposals with
+`status=proposed_not_routed`; routing fields (`qty`, `order_type`, `acc_id`, …) are dropped, so a cloud payload can
+never become a ticket.
 
-## The job itself: `backend/app/signal_runner.py`
+## Prepared schedule payload
 
-`python -m app.signal_runner` (or `POST /api/signals/run`) performs one pass:
+Target: one MIA session per completed 30-minute bar during US regular hours, 18–27 Nov 2026.
+Cron grid fires at :01 and :31 after each bar close (last bar 16:00 ET → run 16:01 ET).
 
-1. Resolve the exchange session (`market_calendar`). A weekend/holiday records a `skipped` run and stops.
-2. Refresh 30-minute bars with `market_data.import_intraday(symbol, "30m", max_pages=2)`, at most once per 60 s
-   (`system_state.signal_runner.last_refresh`). A refresh failure is reported per symbol and the cached bars are still
-   evaluated; the payload carries `refresh.status` and the errors.
-3. Compute the Strategy A snapshot (bands, VWAP, σ, implied signal) from the stored bars.
-4. Record a signal **only when the newest bar is fresh** (age ≤ 900 s). Writes one `signals` row per fresh symbol,
-   deduplicated by `strategy, symbol, bar_ts, action, reason`.
-5. Write one `decisions` row (`kind='signal_run'`) and one `agent_runs` row with the per-symbol snapshot, freshness and
-   the refresh result.
+```json
+{
+  "name": "mia-30m-rth-2026-11b",
+  "description": "Market Intelligence Agent pass after each completed 30m RTH bar. Read-only; no orders.",
+  "environment_id": "env_00vobm0gl883md6x7prg",
+  "template_id": "<MISSING — no forward template exists>",
+  "identity_id": "<MISSING — no identity has been registered>",
+  "trigger_policy": {
+    "type": "cron",
+    "expression": "1,31 10-16 * * 1-5",
+    "timezone": "America/New_York",
+    "start_at": "2026-11-18T09:31:00-05:00",
+    "stop_at": "2026-11-27T16:30:00-05:00"
+  },
+  "execution": {
+    "max_concurrent_runs": 1,
+    "max_attempts": 1,
+    "timeout_ms": 600000
+  },
+  "initial_events": [
+    { "type": "user.message", "content": "<the same event text used for the 2026-11-17 one-off session>" }
+  ],
+  "idempotency_key": "mia-30m-rth-2026-11b-v1"
+}
+```
 
-Run outcomes:
+- `max_concurrent_runs: 1` — an overlapping trigger is skipped, never queued, so two passes cannot evaluate the same bar.
+- `max_attempts: 1` — no automatic retry after a failure; the next cron tick is the retry. This avoids double charges and
+  duplicate proposals.
+- `stop_at` — 2026-11-27 16:30 ET covers the half-day close; 26 Nov is a market holiday and 28 Nov is a Saturday, so no
+  runs are wasted.
+- Thursday 26 Nov (Thanksgiving) and Saturday 28 Nov have no US session; the cron still fires on weekdays, so the
+  schedule would waste 13 runs on the holiday unless `stop_at` is split into two schedules (18–25 Nov and 27 Nov).
 
-| Status | Meaning | `actionable` |
+## Cost estimate (needs your approval before activation)
+
+Measured, not guessed:
+
+| Run | Date | Usage |
 | --- | --- | --- |
-| `completed` | At least one fresh bar; signals recorded | true |
-| `stale` | Bars exist but none is within the freshness limit; **no signal recorded** | false |
-| `failed` | No bar with computable features | false |
-| `skipped` | Market closed (weekend/holiday) | false |
-| `duplicate` | Same bar as an earlier run; nothing written | false |
+| Verification run `sess_00vrpqj29qy2onank87i` | 2026-11-17 12:41 UTC | 1.11 credits |
+| Pipeline demo `sess_00vrr5fjbmm0wzpauje1` | 2026-11-17 12:56 UTC | **17.51 credits** (6.14 model + MCP tool calls) |
 
-Safety and idempotency:
+The 1.11 figure covered the model request only. Total session usage, including the moomoo MCP calls, is what the
+platform bills, so **17.51 credits/run** is the planning number. At 13 runs/day that is **~228 credits/day**, i.e.
+**~1,800 credits** for 18–27 Nov (8 trading days; 26 Nov is a holiday, 27 Nov half-day). That is far more than the
+earlier estimate and should be treated as the figure to approve or reject. A shorter prompt (fewer news queries) would
+reduce it but not by an order of magnitude.
 
-- The module never imports the execution engine and never evaluates or routes an order (`execution: "disabled"` in the
-  payload). A completed-but-stale pass therefore cannot be mistaken for an actionable signal: it says `stale`,
-  `actionable: false`, `signals_recorded: 0`, and writes no `signals` row.
-- The run id is `signal_A_<newest bar ts>`. A repeated trigger for the same bar returns `duplicate` and writes nothing;
-  a crashed run older than 20 minutes can be taken over.
-- `data/.signal_runner.lock` (O_EXCL) blocks a second local process; a lock older than 15 minutes is treated as stale.
-- `--no-refresh` exists for offline/tests; it never upgrades a stale bar to fresh.
+Confirmed by the demo: the agent called 3× `quote_cur_kline`, 1× `quote_stock_quote`, 1× `quote_market_state` and
+3× `news_search`. Dropping news would remove roughly a third of the tool volume.
 
-Verified locally 2026-11-17 05:15 ET (premarket): run `signal_A_1794862800`, `3/3 symbols evaluated; 3 new signal(s);
-stale: SPY, QQQ, IWM` (last bars 2026-11-16 16:00 ET — correct for premarket). The immediate re-run returned `duplicate`.
+## Activation checklist
 
-## Prepared configuration (NOT created)
+1. Create (or reuse) a forward template bound to `agent_00vobltbb75s0ery4rsm`.
+2. Register an identity and record its `identity_id`.
+3. Confirm the credit ceiling above.
+4. Submit the payload; `list_forward_schedules` must show it, then `get_forward_schedule_run` must show a real run.
+5. The local pull automation is independent and can run before the cloud schedule exists; it ingests whichever sessions
+   the cloud has produced.
 
-| Field | Value | Why |
-| --- | --- | --- |
-| Trigger | `cron` `0,30 4-20 * * 1-5`, `America/New_York` | Half-hour grid across the 4:00–20:00 ET paper window |
-| `start_at` / `stop_at` | 2026-11-17 / 2026-11-28 | Competition window only |
-| `execution.max_concurrent_runs` | 1 | No overlapping passes |
-| `execution.max_attempts` | 1 | A retry is a duplicate by design, but keep it explicit |
-| `execution.timeout_ms` | 600000 | One pass reads cached bars; 10 min is generous |
-| `execution.session_mode` | `new_session` | No state carried between passes |
-| Tools | `Bash`, `Read`, `Write` only | Runs the runner and writes the log; no browser, no MCP |
-| MCP servers | none | Signal computation must not depend on a live quote call |
-| Repository | private repo mounted read-only where supported; token from a Vault | The runner ships with the code |
-| Initial event | "Run `python -m app.signal_runner` once in backend/. Report the JSON status, the run id, per-symbol implied signals and any stale flags. Do not evaluate or route orders." | Signal-only |
+## Local pull automation (active)
 
-Open preconditions before creation:
+Created 2026-11-17 21:00 SGT: task `59b4a954-8e0d-4a0d-a7ef-ae43817f2121`, cron `6,36 10-16 * * 1-5`
+America/New_York, expires 2026-11-28 23:59 SGT, `outputMode=independent`. A manual test run finished in 21 s, POSTed the
+demo session to the ingest endpoint and correctly received `duplicate`. It costs local model credits per run (pull
+conversations are short: two QCA reads, one `get_session`, one curl).
 
-1. User approval for a cloud schedule (any paid run).
-2. A cloud environment that can actually run the job. The existing `moomoo-challenge-cloud` environment has package
-   managers and all network hosts disabled, so it cannot `pip install -r requirements.txt` and cannot reach anything.
-   Either reconfigure its networking/packages or create a purpose-built environment with Python 3.12 and the
-   repository mounted; both are separate, reviewable changes.
-3. An identity and a Vault holding the repository token — never placed in a template field.
-4. Confirmation that the cloud filesystem persists `data/trading.db` between runs, or that the run posts its result to
-   the local API instead. If neither holds, the cloud run can compute but not persist — that must be stated, not papered
-   over.
+Prompt used by the automation:
 
-## Smallest viable deployment (designed 2026-11-17, NOT created)
+Prompt used by the local Qoder automation (interval 30 min, 21:00–05:30 SGT weekdays, expires 2026-11-28):
 
-This is the minimum that could run the signal pass in the cloud with evidence rather than assumption. Nothing below has
-been created, enabled or charged.
+> Pull the newest completed Market Intelligence cloud run into the local trading desk database. Strict scope: read-only
+> cloud access plus one localhost HTTP POST. Do not place, modify or cancel orders; do not query any account; do not
+> create cloud sessions, schedules or deployments.
+>
+> 1. Use MCP tools from server `qca` with workspace_id `ws_00vo540rga48xisncfku`.
+> 2. `list_sessions` for agent `agent_00vobltbb75s0ery4rsm`; pick the newest `idle`/`completed` session (title "MIA…").
+> 3. `list_session_events` with types `["agent.message"]`; take the last agent.message text block, extract the JSON
+>    object containing `run_ts` (strip markdown fences). If none, print `no JSON` and stop.
+> 4. `get_session` for `usage.total_credits` and the event time; add `session_id`, `credits`, `session_finished_at`.
+> 5. Write the JSON to `/tmp/mia-ingest.json` and POST once:
+>    `curl -s -X POST http://127.0.0.1:8000/api/agents/intelligence/ingest -H 'Content-Type: application/json' --data-binary @/tmp/mia-ingest.json`.
+> 6. Print the response; on `duplicate`, say `duplicate: <run_id>` and stop. If the backend is unreachable, print the
+>    curl error and stop. Never retry with altered data.
 
-### Environment
-
-| Requirement | Smallest setting | Why it is needed |
-| --- | --- | --- |
-| Runtime | Python 3.12, `git`, `bash` | Matches `backend/requirements.txt`; pandas/numpy only are needed for the signal math |
-| Package installs | Enabled, or an image that already ships the requirements | The runner imports pandas, numpy and httpx; the existing `moomoo-challenge-cloud` has package managers disabled and no packages installed |
-| Outbound hosts | `webapi.moomoo.com` | moomoo CLI Global API: `history_kline` is the bar refresh the runner now performs, and `auth status` gates it |
-| Outbound hosts (optional) | `ai-news-search.moomoo.com` | Only if the news/intelligence refresh is added to the job; the signal pass does not call it |
-| Outbound hosts (optional) | `pypi.org`, `files.pythonhosted.org` | Only when packages are installed at run time |
-| moomoo CLI | Installed binary + headless sign-in, token store on the persistent volume | Without it the refresh step reports `unavailable` and evaluates cached bars; in a fresh cloud filesystem the cache is empty, so there is nothing to evaluate |
-| Secrets | Repo token in a Vault; no `CONTROL_TOKEN` and no agent token needed | A signal-only pass writes no orders and touches no protected endpoint |
-| Tools | `Bash`, `Read`, `Write` | Runs the module and writes the result artifact; no MCP, no browser |
-
-This is deliberately smaller than "host the whole backend": no FastAPI process, no dashboard, no execution engine, no
-MCP tools. The job is one Bash invocation of `python -m app.signal_runner` plus an artifact write.
-
-### Data persistence
-
-`settings.db_path` honours `TRADING_DB_PATH`, so persistence is a deployment choice, not a code change. Options, smallest
-first:
-
-1. **Persistent volume mounted at the DB path** — set `TRADING_DB_PATH=/mnt/data/trading.db`. The strongest option, but
-   only if the environment actually attaches storage across runs; SQLite WAL needs a real filesystem, not object storage.
-2. **Artifact commit, no volume** — the module already returns the full run payload (status, `actionable`,
-   `signals_recorded`, `stale`, `refresh`, per-symbol snapshots). Write it to `artifacts/signal_run_<run_id>.json` and
-   commit with a Vault-scoped token. This preserves evidence but does **not** update the local dashboard: there is no
-   import endpoint today, so the artifact route would need one small, reviewed `POST /api/signals/import` before cloud
-   runs could count as live signal data.
-3. **Cloud-hosted backend** — largest blast radius (a network-reachable API with an order gate). Not the smallest option
-   and not proposed.
-
-Until option 1 is verified or option 2's import endpoint exists, a cloud run can compute but cannot persist into the
-competition record. That distinction must be stated in reports, not papered over.
-
-### Scheduling
-
-| Field | Value |
-| --- | --- |
-| Trigger | `cron` `0,30 4-20 * * 1-5`, `America/New_York` |
-| Window | `start_at` 2026-11-17, `stop_at` 2026-11-28 |
-| `max_concurrent_runs` / `max_attempts` | 1 / 1 |
-| `timeout_ms` / `session_mode` | 600000 / `new_session` |
-| Refresh | Default on; a 60 s cooldown in `system_state` prevents a manual re-trigger from hammering the CLI |
-
-Half-hour cadence matches the 30-minute bars plus the ~10 s refresh; every trigger after a new bar is a new run id, and a
-repeat trigger for the same bar returns `duplicate` and writes nothing. The CLI's 7-day recurring-task expiry does not
-apply to the Forward schedule API, but that has not been exercised; verify before relying on it for a 12-day window.
-
-### Activation checklist (each step needs the previous one)
-
-1. Written approval for a recurring paid run.
-2. Create the purpose-built environment with the settings above; keep `moomoo-challenge-cloud` untouched.
-3. Manual single run; confirm `completed` with a fresh bar, or `stale` with the age stated. Then run again and confirm
-   `duplicate`.
-4. Confirm persistence: the row written by run 1 is visible to run 2.
-5. Only then create the cron trigger; verify the first two scheduled runs against §"Operational checks".
-
-Platform pricing for scheduled runs has not been quoted anywhere in this repository, so no cost estimate is given.
-`DECISIONS.md` §7 requires approval before any paid recurrence.
-
-## Operational checks after activation
-
-- First run: confirm `agent_runs` shows `completed`, a non-empty summary and the expected bar timestamps.
-- Confirm a second trigger for the same bar returns `duplicate` and does not duplicate signals.
-- Confirm a holiday run records `skipped`.
-- Only after three consecutive clean runs on real bars should order delivery be discussed — and even then only with the
-  separate written authorization that `DECISIONS.md` §1 requires.
+The ingest endpoint anchors the record on `session_finished_at` (platform event time), not on the `run_ts` the agent
+wrote in its text: the demo run claimed `14:00Z` while the platform event was `12:57:48Z`. A drift greater than 120 s is
+recorded in the summary so the dashboard shows the discrepancy instead of hiding it.

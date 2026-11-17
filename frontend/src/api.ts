@@ -472,14 +472,14 @@ export interface ExecutionStatus {
 
 export interface IntelligenceProposal {
   ts: string;
-  bar_ts: number;
+  bar_ts: number | null;
   bar_time_et: string | null;
   symbol: string;
   side: string;
   strategy: string;
   price: number;
-  band_upper: number;
-  band_lower: number;
+  band_upper?: number | null;
+  band_lower?: number | null;
   vwap: number | null;
   sigma: number | null;
   data_age_seconds: number | null;
@@ -504,6 +504,8 @@ export interface AgentsView {
     started_at: string;
     summary: string;
     source: string;
+    session_id?: string | null;
+    credits?: number | null;
     proposals: IntelligenceProposal[];
     rejected: { symbol: string; reason: string; age_seconds?: number | null }[];
     bar_time_et: string | null;

@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -509,6 +509,32 @@ def run_market_intelligence(request: IntelligenceRunRequest | None = None) -> di
     )
 
 
+class CloudIntelligenceIngestRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    run_ts: str | int
+    session_id: str | None = None
+    credits: float | None = None
+    status: str | None = None
+    summary: str | None = None
+    proposals: list[dict] = Field(default_factory=list)
+    bars: dict = Field(default_factory=dict)
+    stale: list[dict] = Field(default_factory=list)
+    errors: list = Field(default_factory=list)
+
+
+@app.post("/api/agents/intelligence/ingest")
+def ingest_cloud_intelligence(request: CloudIntelligenceIngestRequest, http_request: Request) -> dict:
+    """Persist one cloud intelligence run pulled from its QCA session. Local-only: the cloud cannot reach this port."""
+    client = http_request.client.host if http_request.client else ""
+    if client not in {"127.0.0.1", "::1"}:
+        raise HTTPException(403, "cloud ingest is local-only; cloud agents must not call this endpoint")
+    try:
+        return market_intelligence.ingest_cloud(request.model_dump())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @app.get("/api/backtests")
 def list_backtests(limit: int = 30) -> list[dict]:
     return backtests.list_runs(limit=min(limit, 200))@app.get("/api/backtests/{run_id}")
@@ -920,6 +946,7 @@ def agents() -> dict:
             "intelligence_agent_id": "agent_00vobltbb75s0ery4rsm",
             "execution_agent_id": "agent_00vrpgifuhi4gd5os2ff",
             "environment_id": "env_00vobm0gl883md6x7prg (networking limited: no allowed hosts, MCP and package managers disabled)",
+            "intelligence_ingest": "local automation pulls QCA session output → POST /api/agents/intelligence/ingest (127.0.0.1 only)",
             "credential_location": "server-side only",
         },
         "scheduling": {
@@ -927,8 +954,9 @@ def agents() -> dict:
             "concurrency": "max_concurrent_runs=1; an overlapping trigger is recorded as skipped",
             "local_qoder_cron_min_seconds": 60,
             "note": (
-                "No schedule exists. Strategy A's 30-minute cadence is expressed as a cron grid with "
-                "max_concurrent_runs=1. The prepared schedule is documented in docs/cloud-schedule.md and needs approval."
+                "No paid cloud schedule exists. A local pull automation ingests cloud runs; the 30-minute cloud "
+                "schedule is prepared with max_concurrent_runs=1, max_attempts=1 and a stop date in "
+                "docs/cloud-schedule.md, and needs approval before activation."
             ),
         },
     }

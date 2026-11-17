@@ -104,9 +104,16 @@ export default function Agents() {
       <Card
         title="Latest market-intelligence run"
         action={
-          <button className="btn" onClick={runIntelligence} disabled={running}>
-            {running ? "Running…" : "Run intelligence pass"}
-          </button>
+          <span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
+            {latest && (
+              <Badge tone={latest.source === "qca-pull" ? "blue" : "gray"}>
+                {latest.source === "qca-pull" ? "cloud pull" : "local"}
+              </Badge>
+            )}
+            <button className="btn" onClick={runIntelligence} disabled={running}>
+              {running ? "Running…" : "Run intelligence pass"}
+            </button>
+          </span>
         }
       >
         {runMessage && <Notice tone={runMessage.startsWith("completed") ? "info" : "warn"}>{runMessage}</Notice>}
@@ -127,6 +134,12 @@ export default function Agents() {
               </div>
             </div>
             <p className="small muted" style={{ lineHeight: 1.6 }}>{latest.summary}</p>
+            {latest.source === "qca-pull" && (
+              <p className="mono small muted" style={{ marginTop: 0 }}>
+                Pulled from QCA session {latest.session_id ?? "unknown"}
+                {latest.credits != null ? ` · ${latest.credits} credits` : ""} · no manual copy
+              </p>
+            )}
             {latest.proposals.length ? (
               <div className="table-wrap">
                 <table>
@@ -149,7 +162,7 @@ export default function Agents() {
                         </td>
                         <td className="num">{p.price}</td>
                         <td className="num mono small">
-                          {p.band_lower} / {p.band_upper}
+                          {p.band_lower != null && p.band_upper != null ? `${p.band_lower} / ${p.band_upper}` : "—"}
                         </td>
                         <td className="num">{p.data_age_seconds ?? "—"} s</td>
                         <td className="small" style={{ maxWidth: 420, lineHeight: 1.55 }}>{p.rationale}</td>

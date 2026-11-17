@@ -31,7 +31,12 @@ from .db import session
 AGENT = "market-intelligence"
 ROLE = "intelligence"
 SOURCE = "local"
+CLOUD_SOURCE = "qca-pull"
+CLOUD_ROLE = "intelligence-cloud"
 DECISION_KIND = "market_intelligence_run"
+CLOUD_DECISION_KIND = "cloud_intelligence_run"
+MAX_CLOUD_PROPOSAL_AGE_SECONDS = 2700
+ROUTING_FIELDS = ("qty", "quantity", "order_type", "limit_price", "ticket", "order_id", "acc_id")
 
 
 def _iso(value: datetime) -> str:
@@ -278,12 +283,203 @@ def run_once(
     return payload
 
 
+def _parse_bar_ts(raw: dict, bars: dict) -> int | None:
+    value = raw.get("bar_ts") or (bars.get(raw.get("symbol")) or {}).get("bar_ts")
+    if isinstance(value, (int, float)) and value > 0:
+        return int(value)
+    key = raw.get("time_key") or (bars.get(raw.get("symbol")) or {}).get("time_key")
+    if isinstance(key, (int, float)) and key > 0:
+        return int(key)
+    if isinstance(key, str) and key.strip():
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
+            try:
+                parsed = datetime.strptime(key.strip(), fmt).replace(tzinfo=market_calendar.NY)
+            except ValueError:
+                continue
+            return int(parsed.timestamp())
+    return None
+
+
+def _normalize_cloud_proposal(raw: dict, run_ts: str, bars: dict) -> tuple[dict | None, dict | None]:
+    """Cloud output is untrusted input: validate, drop routing fields, never mint a ticket."""
+    symbol = str(raw.get("symbol") or "").upper()
+    if symbol not in settings.universe:
+        return None, {"symbol": raw.get("symbol"), "reason": "outside_universe"}
+    side = raw.get("side")
+    if side not in {"long", "short"}:
+        return None, {"symbol": symbol, "reason": "invalid_side", "detail": side}
+    bar = bars.get(symbol) or {}
+    age = raw.get("data_age_seconds", bar.get("age_seconds"))
+    age = int(age) if isinstance(age, (int, float)) else None
+    if age is None:
+        return None, {"symbol": symbol, "reason": "unknown_age"}
+    if age > MAX_CLOUD_PROPOSAL_AGE_SECONDS:
+        return None, {"symbol": symbol, "reason": "stale", "age_seconds": age, "limit_seconds": MAX_CLOUD_PROPOSAL_AGE_SECONDS}
+    price = raw.get("price", raw.get("close", bar.get("close")))
+    if not isinstance(price, (int, float)) or price <= 0:
+        return None, {"symbol": symbol, "reason": "missing_price"}
+    clean = {k: v for k, v in raw.items() if k not in ROUTING_FIELDS}
+    bar_ts = _parse_bar_ts(raw, bars)
+    return (
+        {
+            "ts": run_ts,
+            "bar_ts": bar_ts,
+            "bar_time_et": raw.get("bar_time_et") or bar.get("time_key"),
+            "symbol": symbol,
+            "side": side,
+            "strategy": raw.get("strategy") or "A",
+            "price": float(price),
+            "data_age_seconds": age,
+            "rationale": str(raw.get("rationale") or "")[:500],
+            "confidence": raw.get("confidence"),
+            "status": "proposed_not_routed",
+            "source": CLOUD_SOURCE,
+            "sizing": "owned by the execution engine; no quantity is proposed here",
+            "cloud_raw": clean,
+        },
+        None,
+    )
+
+
+def ingest_cloud(payload: dict) -> dict:
+    """Persist one Market Intelligence cloud run pulled from its QCA session.
+
+    The cloud environment has no network path to this backend, so nothing is pushed.
+    A local puller posts the session's final JSON here; this function is the only
+    write path for cloud output and it never creates tickets or orders.
+    """
+    def _epoch(value) -> int:
+        if isinstance(value, (int, float)) and value > 0:
+            return int(value)
+        if isinstance(value, str) and value.strip():
+            parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            return int(parsed.timestamp())
+        raise ValueError(f"not a timestamp: {value!r}")
+
+    run_ts_raw = payload.get("run_ts")
+    if not run_ts_raw:
+        raise ValueError("run_ts is required (epoch seconds or ISO-8601)")
+    try:
+        claimed_epoch = _epoch(run_ts_raw)
+    except ValueError as exc:
+        raise ValueError(f"run_ts is not ISO-8601: {run_ts_raw!r}") from exc
+    # The cloud text is untrusted: anchor the record on the platform's event time when provided.
+    anchor_raw = payload.get("session_finished_at") or payload.get("observed_at")
+    try:
+        epoch = _epoch(anchor_raw) if anchor_raw else claimed_epoch
+    except ValueError:
+        epoch = claimed_epoch
+    run_ts = _iso(datetime.fromtimestamp(epoch, tz=timezone.utc))
+    drift = claimed_epoch - epoch
+    timestamp_note = None
+    if abs(drift) > 120:
+        timestamp_note = (
+            f"cloud run_ts {_iso(datetime.fromtimestamp(claimed_epoch, tz=timezone.utc))} differs from platform "
+            f"event time {run_ts} by {drift}s; the platform time is authoritative"
+        )
+
+    bars = payload.get("bars") if isinstance(payload.get("bars"), dict) else {}
+    raw_proposals = payload.get("proposals") if isinstance(payload.get("proposals"), list) else []
+    proposals: list[dict] = []
+    rejected: list[dict] = []
+    for raw in raw_proposals:
+        if not isinstance(raw, dict):
+            rejected.append({"symbol": None, "reason": "not_an_object"})
+            continue
+        proposal, problem = _normalize_cloud_proposal(raw, run_ts, bars)
+        if problem:
+            rejected.append(problem)
+        else:
+            proposals.append(proposal)
+    for item in payload.get("stale") or []:
+        if isinstance(item, dict):
+            rejected.append({"symbol": item.get("symbol"), "reason": "stale", "age_seconds": item.get("age_seconds")})
+
+    cloud_status = payload.get("status")
+    if cloud_status in {"completed", "stale", "failed"}:
+        status = cloud_status
+    elif proposals:
+        status = "completed"
+    elif rejected:
+        status = "stale"
+    else:
+        status = "completed"
+    summary = str(payload.get("summary") or "").strip() or (
+        f"{len(proposals)} cloud proposal(s); {len(rejected)} symbol(s) without a proposal"
+    )
+    if timestamp_note:
+        summary = f"{summary} [{timestamp_note}]"
+    session_id = payload.get("session_id")
+    credits = payload.get("credits")
+    payload_out = {
+        "status": status,
+        "run_id": None,
+        "agent": AGENT,
+        "role": CLOUD_ROLE,
+        "generated_at": run_ts,
+        "cloud_run_ts": _iso(datetime.fromtimestamp(claimed_epoch, tz=timezone.utc)),
+        "run_ts_drift_seconds": drift,
+        "timestamp_note": timestamp_note,
+        "session_id": session_id,
+        "credits": credits if isinstance(credits, (int, float)) else None,
+        "bars": bars,
+        "proposals": proposals,
+        "rejected": rejected,
+        "errors": payload.get("errors") or [],
+        "summary": summary,
+        "collection": "pulled from QCA session events by the local puller",
+        "handoff": {
+            "next": "deterministic risk engine (backend/app/risk.py)",
+            "execution": "disabled; proposals are not tickets and no order was evaluated or sent",
+            "ticket_path": "POST /api/execution/submit requires the control token and delivery stays disabled",
+        },
+    }
+    run_id = f"cloud_mi_{epoch}"
+    payload_out["run_id"] = run_id
+    with session() as conn:
+        cursor = conn.execute(
+            "INSERT OR IGNORE INTO agent_runs(id, agent, role, status, started_at, finished_at, credits, summary, session_id, source, meta_json) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                run_id,
+                AGENT,
+                CLOUD_ROLE,
+                status,
+                run_ts,
+                run_ts,
+                payload_out["credits"],
+                summary,
+                session_id,
+                CLOUD_SOURCE,
+                json.dumps(payload_out),
+            ),
+        )
+        if cursor.rowcount == 0:
+            return {"status": "duplicate", "run_id": run_id, "detail": "cloud run already ingested", "source": CLOUD_SOURCE}
+        conn.execute(
+            "INSERT INTO decisions(ts, actor, kind, summary, payload_json) VALUES (?,?,?,?,?)",
+            (run_ts, AGENT, CLOUD_DECISION_KIND, summary, json.dumps(payload_out)),
+        )
+    return {
+        "status": "ingested",
+        "run_id": run_id,
+        "run_status": status,
+        "source": CLOUD_SOURCE,
+        "session_id": session_id,
+        "proposals": len(proposals),
+        "rejected": len(rejected),
+        "summary": summary,
+    }
+
+
 def latest() -> dict | None:
     with session() as conn:
         row = conn.execute(
-            "SELECT id, status, started_at, finished_at, summary, meta_json, source FROM agent_runs "
-            "WHERE agent=? AND source=? ORDER BY started_at DESC LIMIT 1",
-            (AGENT, SOURCE),
+            "SELECT id, status, started_at, finished_at, summary, meta_json, source, session_id, credits "
+            "FROM agent_runs WHERE agent=? AND source IN (?,?) ORDER BY started_at DESC LIMIT 1",
+            (AGENT, SOURCE, CLOUD_SOURCE),
         ).fetchone()
     if not row:
         return None
@@ -295,6 +491,8 @@ def latest() -> dict | None:
         "finished_at": row["finished_at"],
         "summary": row["summary"],
         "source": row["source"],
+        "session_id": row["session_id"],
+        "credits": row["credits"],
         "proposals": payload.get("proposals", []),
         "rejected": payload.get("rejected", []),
         "bar_time_et": payload.get("bar_time_et"),

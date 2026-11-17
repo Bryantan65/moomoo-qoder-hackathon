@@ -670,3 +670,29 @@ approval, CLI re-login, order authorization).
    (`test_delivery_disabled_records_intent_but_sends_nothing`, `test_submit_stays_blocked_even_with_the_token` and
    `tests/test_execution_api.py`); the live submit endpoint remains operator-gated and 503s locally.
 8. **Tests.** `python -m pytest tests -q` → **142 passed** (7 new intelligence tests); `npx tsc -b` clean.
+
+## Session 14 — Cloud → local ingestion, real cloud run, schedule prepared
+
+1. **Pull, not push.** The cloud environment has no egress (`allowed_hosts: []`, MCP-only), so the cloud cannot POST to
+   the backend. Integration is: cloud session finishes → local Qoder automation pulls the session's `agent.message`
+   JSON → `POST /api/agents/intelligence/ingest` (loopback clients only, 403 otherwise) → `agent_runs` row with
+   `source=qca-pull` + `decisions(kind=cloud_intelligence_run)`. The ingest stores proposals as
+   `proposed_not_routed`, drops routing fields (`qty`, `order_type`, `acc_id`, …) and rejects stale/unknown-symbol
+   proposals. Idempotent on `cloud_mi_<platform event epoch>`.
+2. **Timestamp integrity.** The demo agent wrote `run_ts: 2026-11-17T14:00:00Z` while the platform recorded the event
+   at `12:57:48Z`. Ingest anchors on `session_finished_at`, keeps the claimed time as `cloud_run_ts` and appends a
+   drift note to the summary (displayed in the dashboard). A test pins this behaviour.
+3. **Real cloud run.** `sess_00vrr5fjbmm0wzpauje1` (MIA v3, vault attached) ran at 12:57 UTC pre-market: fetched 30m
+   klines for SPY/QQQ/IWM (all 2026-11-16 16:00 ET, age 61,200 s), quotes and market state
+   (`PRE_MARKET_BEGIN`), 3 news searches, zero account/order calls, zero errors. Total usage **17.51 credits**
+   (6.14 model + MCP calls) — the earlier 1.11 figure was model-only.
+4. **Ingested automatically.** The session's JSON was pulled and ingested (`cloud_mi_1794920268`, status `stale`,
+   3 stale rejections, 0 proposals); a replay returned `duplicate`; `paper_orders`/`execution_fills` stayed 0. The
+   dashboard was checked in the browser: "CLOUD PULL" badge, session id, 17.51 credits, per-symbol stale rejections and
+   the "proposals are not tickets" notice all render.
+5. **Local pull automation.** Qoder automation `59b4a954-8e0d-4a0d-a7ef-ae43817f2121`, cron `6,36 10-16 * * 1-5`
+   America/New_York, expires 2026-11-28 23:59 SGT. Manual test run succeeded in 21 s and correctly received `duplicate`.
+6. **Cloud schedule prepared, not activated.** `docs/cloud-schedule.md` carries the exact `create_forward_schedule`
+   payload (cron `1,31 10-16 * * 1-5` ET, `max_concurrent_runs=1`, `max_attempts=1`, stop 2026-11-27 16:30 ET). Still
+   blocked on a forward template and identity, and the honest cost is ~228 credits/day (~1,800 total), pending approval.
+7. **Tests.** `python -m pytest tests -q` → **150 passed** (8 new ingest tests); `npx tsc -b` clean.
