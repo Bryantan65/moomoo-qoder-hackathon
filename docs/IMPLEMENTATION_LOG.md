@@ -519,3 +519,25 @@ correct for premarket; implied signal `flat` for all three). Immediate re-run �
 +6 `test_signal_runner.py`: one run per bar with duplicate suppression, a new bar starts a new run, closed market
 skipped, stale bars flagged, lock prevents overlap, missing bars fail without fabricating signals. Full suite
 **109 passed**.
+
+## Session 10 — Bridge lifecycle regression tests
+
+### Added — `backend/tests/test_execution.py` (+5 tests)
+
+- Short lifecycle: sell-to-open with verified capacity (ledger −50, cash +,1500) then a limit buy-to-cover at the
+  trailing-stop price; ledger and broker book both flat, cash unchanged apart from the 1-point gain.
+- Cover reduces exposure even when `short_capacity` is unverified (the gate only requires capacity for entries).
+- Crash/timeout dedupe: a timed-out submit (`unknown`) followed by an agent report books the fill once; a later
+  reconcile sees no unresolved order and does not double-book (`execution_fills` stays at 1).
+- Report after reconciliation is a no-op (same bar: no extra shares, order stays `filled`).
+- After-hours flatten (17:00 ET) submits **limit** orders for both a long and a short position, never flips, and leaves
+  the ledger and broker flat.
+
+### Docs
+
+- README: execution-test counts corrected (31 + 13 = 44) and suite size updated to 114; removed the stale "97-test"
+  claim.
+
+### Tests — 114 passed
+
+`python -m pytest tests -q` → **114 passed**. No order submitted; delivery remains disabled; no cloud schedule created.

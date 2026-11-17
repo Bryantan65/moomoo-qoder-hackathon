@@ -20,7 +20,7 @@ Moomoo × Qoder AI Trading Agent Challenge (17–28 Nov 2026).
 | Strategy C enhanced momentum | Implemented, shadow research | `backend/app/enhanced_momentum.py`, `test_enhanced_momentum.py` |
 | Risk engine (deterministic, fail-closed) | Implemented; exercised live; competition caps wired | Denial trace recorded in `/api/risk` |
 | Dashboard (7 pages, dark) | Implemented; running & browser-verified | `.shots/*.png`, `data/exec-page.png` |
-| Paper execution engine | Implemented, gated off by default, mock-tested | `backend/app/execution.py`, `test_execution.py` (24), `test_execution_api.py` (8) |
+| Paper execution engine | Implemented, gated off by default, mock-tested | `backend/app/execution.py`, `test_execution.py` (31), `test_execution_api.py` (13) |
 | Paper order routing | Deliberately gated: tickets only; nothing sent | `delivery_enabled=false`, no orders submitted |
 | Session calendar (4:00–20:00 ET, holidays, early closes) | Implemented, tested | `backend/app/market_calendar.py`, `test_market_calendar.py` (16) |
 | Cloud agents | Read-only vault session verified earlier; no recurring deployment | Agent Operations page |
@@ -43,7 +43,7 @@ live feed and the Intelligence page work today. Re-login (quote scope only) rema
 requested.
 Structural account checks (5829922, visible, competition, not 5825020) pass. Short selling is **confirmed read-only** through
 the MCP connector (`sim_trade_max_buy_sell`: `max_sell_short_qty` 225 for US.SPY); the CLI-backed funds path is still blocked
-by the logged-out token. The paper execution engine exists, is covered by 32 execution tests inside a **97-test** suite, and
+by the logged-out token. The paper execution engine exists, is covered by 44 execution tests inside a **114-test** suite, and
 delivery is hard-disabled: no order has been submitted. Session rules (4:00–20:00 ET, holidays, early closes, order-type
 restrictions) are enforced by the risk gate from the NYSE calendar; every rule and every assumption is listed in
 `DECISIONS.md`. The CLI-backed `moomoo-unusual-*` skills are not installed and stay uninstalled; any install must name each

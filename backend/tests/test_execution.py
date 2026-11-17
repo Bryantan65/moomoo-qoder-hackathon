@@ -470,3 +470,97 @@ def test_holiday_blocks_all_orders() -> None:
     assert out["status"] == "blocked"
     assert _rules(out)["market_open"]["passed"] is False
     assert broker.orders == []
+
+
+def test_short_lifecycle_stop_cover_flattens_the_ledger() -> None:
+    _seed_bar("SPY", NOW, 100.0)
+    broker, engine = _engine(MockBroker(short_capacity=100.0))
+    entry = engine.submit(_intent(side="sell", qty=50, idempotency="short-entry"), now=NOW)
+    assert entry["status"] == "filled"
+    assert execution._ledger_positions(engine.account_id)["SPY"]["qty"] == pytest.approx(-50)
+    assert broker.cash_balance == pytest.approx(105_000)
+
+    _seed_bar("SPY", NOW, 99.0)  # short stop triggers: price falls through the entry
+    cover = engine.submit(
+        _intent(side="buy", qty=50, price=99.0, order_type="limit", limit_price=99.0, idempotency="short-cover"),
+        now=NOW,
+    )
+    assert cover["status"] == "filled"
+    assert cover["order"]["avg_fill_price"] == pytest.approx(99.0)
+    assert execution._ledger_positions(engine.account_id) == {}
+    assert broker.positions() == {}
+    assert broker.cash_balance == pytest.approx(100_050)
+
+
+def test_cover_reduces_exposure_without_fresh_short_capacity() -> None:
+    _seed_bar("SPY", NOW, 100.0)
+    broker = MockBroker(positions={"SPY": -50}, short_capacity=None)
+    engine = ExecutionEngine(broker, allow_delivery=True)
+    _seed_ledger("SPY", -50, 100.0)
+
+    out = engine.submit(_intent(side="buy", qty=50), now=NOW)
+
+    assert out["status"] == "filled"
+    assert "short_capacity" not in _rules(out)
+    assert execution._ledger_positions(engine.account_id) == {}
+    assert broker.positions() == {}
+
+
+def test_agent_report_after_timeout_books_once_and_reconcile_does_not_double_book() -> None:
+    _seed_bar("SPY", NOW, 100.0)
+    _, engine = _engine(MockBroker(outcome="timeout"))
+    out = engine.submit(_intent(), now=NOW)
+    assert out["status"] == "unknown"
+    assert execution._ledger_positions(engine.account_id) == {}
+
+    execution.record_report(
+        out["order"]["idempotency"],
+        {"status": "filled", "broker_order_id": "MOCK-00001", "filled_qty": 10, "avg_price": 100.0},
+    )
+    assert execution._ledger_positions(engine.account_id)["SPY"]["qty"] == pytest.approx(10)
+    assert _fills_count() == 1
+
+    recon = engine.reconcile(now=NOW)
+    assert recon["resolved_orders"] == []  # already resolved by the agent report
+    assert recon["status"] == "match"
+    assert execution._ledger_positions(engine.account_id)["SPY"]["qty"] == pytest.approx(10)
+    assert _fills_count() == 1
+
+
+def test_report_after_reconciliation_is_a_no_op() -> None:
+    _seed_bar("SPY", NOW, 100.0)
+    _, engine = _engine(MockBroker(outcome="timeout"))
+    out = engine.submit(_intent(), now=NOW)
+    ticket = out["order"]["idempotency"]
+
+    recon = engine.reconcile(now=NOW)
+    assert [row["status"] for row in recon["resolved_orders"]] == ["filled"]
+    assert execution._ledger_positions(engine.account_id)["SPY"]["qty"] == pytest.approx(10)
+    assert _fills_count() == 1
+
+    execution.record_report(ticket, {"status": "filled", "broker_order_id": "MOCK-00001", "filled_qty": 10, "avg_price": 100.0})
+    assert execution._ledger_positions(engine.account_id)["SPY"]["qty"] == pytest.approx(10)
+    assert _fills_count() == 1
+    assert _order_row(ticket)["status"] == "filled"
+
+
+def test_after_hours_flatten_uses_limit_orders_and_never_flips() -> None:
+    after_hours = datetime(2026, 11, 17, 17, 0, tzinfo=NY)
+    _seed_bar("SPY", after_hours, 100.0)
+    _seed_bar("QQQ", after_hours, 100.0)
+    broker = MockBroker(positions={"SPY": 10, "QQQ": -5})
+    engine = ExecutionEngine(broker, allow_delivery=True)
+    _seed_ledger("SPY", 10, 100.0)
+    _seed_ledger("QQQ", -5, 100.0)
+
+    result = engine.flatten_eod(now=after_hours)
+
+    assert {row["symbol"]: row["submit"] for row in result["results"]} == {"SPY": "filled", "QQQ": "filled"}
+    assert all(row["flipped"] is False and row["remaining"] == 0 for row in result["results"])
+    assert broker.positions() == {}
+    for symbol, side in (("SPY", "sell"), ("QQQ", "buy")):
+        order = _order_row(f"eod-2026-11-17-{symbol}")
+        assert order["status"] == "filled"
+        assert order["order_type"] == "limit"
+        assert order["side"] == side
+        assert order["limit_price"] == pytest.approx(100.0)
