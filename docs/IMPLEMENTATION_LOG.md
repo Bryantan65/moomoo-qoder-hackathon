@@ -892,3 +892,37 @@ approval, CLI re-login, order authorization).
    Overview against a local server running this branch rendered PAPER EQUITY and the broker-verified hint; the
    no-snapshot reason path is covered by unit tests but could not be exercised in the browser without altering the
    account data.
+
+## Session 21 — Native VPS deployment (2026-11-17 UTC)
+
+Deployed `main` @ `74089db` (PR #1 merged) to the OVH VPS natively: systemd + Python 3.12 venv behind the existing
+Caddy 2.6.2. No Docker. The co-hosted DCTA Caddy site and other services were not restarted (Caddy graceful reload, same PID).
+
+1. **Layout.** Code `/opt/trading-desk/app` (read-only to the service), venv `/opt/trading-desk/venv`
+   (`requirements.lock` frozen), Node v24 + `@moomoo/moomoo-cli` 0.5.0 pinned to `3384606` in `/opt/trading-desk/runtime`,
+   state `/var/lib/trading-desk` (SQLite WAL + `$HOME/.moomoo`), backups `/var/backups/trading-desk`, secrets
+   `/etc/trading-desk/desk.env` (root:trading-desk 0640). Service user `trading-desk` (system, nologin).
+2. **Units.** `trading-desk-api` (uvicorn 1 worker on 127.0.0.1:8000, `--proxy-headers --forwarded-allow-ips 127.0.0.1`,
+   MemoryMax 650M, sandboxed); `-signal` + timer (10:01..16:01 ET, `ExecCondition` gate on `market_calendar`: holidays,
+   13:00 early closes, unknown years skipped); `-auth` + timer (read-only `auth status` every 20 min, 24/7); `-backup` +
+   timer (12:45 ET weekdays, 20:30 ET daily; backup API + integrity_check + gzip + sha256, keep 30); `-opscheck` + timer
+   (Qoder's `opscheck.py`); `-alert@` (OnFailure; webhook only if configured). Every unit runs `assert-safe-flags` first and
+   refuses to start unless orders/automation are off, `EXECUTION_AGENT_TOKEN` is empty and the account is 5829922.
+3. **Checks run.** `pytest` 184 passed; `tsc -b` + Vite build clean; `systemd-analyze verify` clean. Via HTTPS
+   (`desk.15-235-140-46.sslip.io`, Let's Encrypt): no-auth `/` and `/api/*` → 401, `/healthz` → 200, authed UI → 200;
+   web POSTs to `/api/broker/sync`, `/api/broker/reconcile`, `/api/agents/intelligence/ingest` → 403 (also with a spoofed
+   `X-Forwarded-For: 127.0.0.1`); `/api/execution/submit` without control token → 401. Browser screenshot: Overview renders,
+   no console errors, empty states honest (no equity snapshot, no bars, MOOMOO OFFLINE, ORDERS DISABLED, CONTROL LOCKED).
+4. **Not yet enabled.** Signal, auth and opscheck timers stay off until the VPS moomoo OAuth login (quote scope only) and a
+   token refresh are observed on Linux. The VPS database starts empty; bars must be imported after login. Only the backup
+   timer is enabled.
+5. **PR #2 deployed (`552545a`).** Server `pytest` 194 passed, frontend rebuilt, API restarted. Live run
+   `signal_A_1794936600` (12:30 ET bar): `is_last_bar=false`, SPY/QQQ/IWM inside their bands → flat. Read-only re-check of the
+   12:00 ET bar with the fixed code: all three `below_band` → `short`. The earlier run `signal_A_1794934800` (12:00 ET bar,
+   recorded `flat` by the pre-fix code) is left as recorded; it is a known-bad pre-fix record, not a strategy outcome.
+6. **Read-only broker sync on a server timer.** A loopback `POST /api/broker/sync` works with the quote-only login
+   (account 5829922, `read_only=true`, 2 historical orders seen, no errors). `trading-desk-broker-sync.timer` runs it at
+   :20/:50 from 09:20 to 16:50 ET plus 20:15 ET on weekdays. Web users still get 403 on the endpoint.
+7. **Signal timer gated on an observed refresh.** A one-shot watcher triggers `auth status` after the first token expiry
+   (18:56:16 UTC) and enables `trading-desk-signal.timer` only if `expires_at` moved forward and `token.json` was rewritten;
+   otherwise it leaves the timer off and logs a critical event. The deployed units and scripts are committed in `deploy/native/`.

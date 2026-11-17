@@ -1,0 +1,30 @@
+[Unit]
+Description=Trading desk alert for failed unit %i
+
+[Service]
+Type=oneshot
+User=trading-desk
+Group=trading-desk
+EnvironmentFile=-/etc/trading-desk/alert.env
+ExecStart=/opt/trading-desk/bin/alert.sh %i
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+UMask=0027
+SyslogIdentifier=trading-desk-alert
