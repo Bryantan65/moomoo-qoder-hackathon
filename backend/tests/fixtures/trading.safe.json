@@ -1,0 +1,47 @@
+{
+  "account": {
+    "selection_env_var": "MOOMOO_ACCOUNT_ID",
+    "default_account_id": "5829922",
+    "market_id": 100,
+    "account_type": 2,
+    "label": "Moomoo x Qoder AI Paper Trading Agent Challenge",
+    "verification": {
+      "checked_at": "2026-11-17T12:02:56+08:00",
+      "tool": "sim_trade_cash_info",
+      "total_asset": "100000",
+      "balance": "100000",
+      "max_power_long": "200000",
+      "open_positions": 0,
+      "realized_profit": null,
+      "unrealized_profit": null,
+      "currency_note": "USD assumed for market_id 100; the API does not return a currency field"
+    }
+  },
+  "execution": {
+    "mode": "dry_run",
+    "allow_order_submission": false,
+    "require_human_approval": true,
+    "automation_enabled": false,
+    "adapter": "mcp_ticket",
+    "limits": {
+      "symbol_budget": 0.1,
+      "gross_budget": 0.3,
+      "note": "owner starter budgets 2026-11-18; config can only tighten execution.EXECUTION_LIMITS"
+    },
+    "dispatch": {
+      "ticket_ttl_seconds": 600,
+      "claim_lease_seconds": 240,
+      "agent_state_max_age_seconds": 180,
+      "history_grace_seconds": 60,
+      "flatten_lead_minutes": 20,
+      "flatten_step_minutes": 5
+    }
+  },
+  "prior_test_account": {
+    "account_id": "5825020",
+    "market_id": 100,
+    "account_type": 1,
+    "total_asset": "1000000",
+    "status": "superseded by competition account 5829922"
+  }
+}

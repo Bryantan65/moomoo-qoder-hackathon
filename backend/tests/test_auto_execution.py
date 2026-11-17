@@ -496,3 +496,33 @@ def test_flatten_watch_escalates_when_state_is_too_stale_to_confirm_flat(auto, m
     _age_state(at, 900)
     out = flatten_watch.check(at, engine=_engine())
     assert out["critical"] is True and "cannot confirm flat" in out["reason"]
+
+
+# --------------------------------------------------------------------------- broker permission vocabulary
+
+
+@pytest.mark.parametrize(
+    ("permissions", "market", "expected"),
+    [
+        ("trade", 100, True),
+        ("US_STOCK", 100, True),            # what the moomoo MCP sim account actually reports
+        (["US_STOCK", "HK_STOCK"], 100, True),
+        ("HK_STOCK", 100, False),           # authorized for another market only
+        ("US_STOCK", 1, False),             # US authorization does not cover a non-US market
+        ("quote", 100, False),
+        ("", 100, False),
+        (None, 100, False),
+    ],
+)
+def test_trading_permission_accepts_the_broker_market_authorization(permissions, market, expected) -> None:
+    assert execution._has_trading_permission(permissions, market) is expected
+
+
+def test_preflight_passes_with_the_real_us_stock_permission(auto) -> None:
+    execution.record_agent_state(
+        account={"ok": True, "account_id": execution.settings.account_id, "market": 100, "account_type": 2, "title": execution.COMPETITION_TITLE, "permissions": "US_STOCK"},
+        cash={"ok": True, "cash": 99_997.174, "total_asset": 99_997.174},
+        positions={},
+    )
+    preflight = _engine().preflight()
+    assert preflight["passed"], [row for row in preflight["checks"] if not row["passed"]]

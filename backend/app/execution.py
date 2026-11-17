@@ -315,6 +315,20 @@ def _state_updated(key: str) -> datetime | None:
     return (stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
 
 
+# moomoo reports a sim account's trading authorization as the markets it may trade (`trd_market_auth`), e.g.
+# "US_STOCK"; the original mock used the literal "trade". Only the market the desk trades counts.
+_MARKET_TRADE_AUTH = {100: "US_STOCK"}
+
+
+def _has_trading_permission(permissions: Any, market_id: int) -> bool:
+    if isinstance(permissions, (list, tuple, set)):
+        tokens = {str(item).strip().upper() for item in permissions}
+    else:
+        tokens = {part.strip().upper() for part in str(permissions or "").replace("/", ",").replace(" ", ",").split(",") if part.strip()}
+    required = _MARKET_TRADE_AUTH.get(market_id)
+    return "TRADE" in tokens or (required is not None and required in tokens)
+
+
 def _open_tickets(exclude: str | None = None) -> list[dict]:
     placeholders = ",".join("?" for _ in OPEN_STATUSES)
     with session() as conn:
@@ -498,7 +512,11 @@ class ExecutionEngine:
         )
         title = str(account.get("title") or "")
         check("competition_account_title", "challenge" in title.lower(), title or "no title reported")
-        check("trading_permission", str(account.get("permissions") or "") == "trade", f"permissions={account.get('permissions')}")
+        check(
+            "trading_permission",
+            _has_trading_permission(account.get("permissions"), self.market_id),
+            f"permissions={account.get('permissions')} (market {self.market_id})",
+        )
         cash = {}
         try:
             cash = self.broker.cash()

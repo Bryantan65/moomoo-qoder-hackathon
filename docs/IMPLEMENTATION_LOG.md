@@ -1021,3 +1021,19 @@ Scope: the Qoder side of PR #5. No server change, no order, no schedule. Branch 
    `404` in 62 ms (auth passed), `/api/health` and `/` `401` (scoped out).
 7. **No code touched.** Docs only; the 221 backend tests and `tsc -b` from Session 22 are unchanged. No order tool was
    called in any run, and account `5825020` was not read.
+
+## Session 24 — Go-live, first live agent cycle, permission vocabulary fix (2026-11-18 SGT)
+
+1. **Go-live** (PR #8, owner approval verbatim in DECISIONS.md): `mode=paper`, delivery on, `require_human_approval=false`,
+   budgets 10%/30%. VPS: agent token in `desk.env`, root-owned approval file, guard reports "GO-LIVE flags verified".
+   moomoo token refresh verified on Linux at 13:56 ET (expiry +2 h, `token.json` rewritten); the signal timer was enabled.
+2. **First live Qoder cycle** (14:05 ET): agent-state 200 (after 3 × 422 schema rejections), cycle 200, claim 200,
+   reconciliation `match`, 0 tickets. It reported account 5829922, cash 99,997.174, short capacity SPY 228 / QQQ 254 /
+   IWM 618, and the two supervised SPY orders.
+3. **Blocker found and fixed:** the agent reported the broker's real `permissions: "US_STOCK"`, but preflight only
+   accepted the mock literal `"trade"`. Preflight failed, so `proposals()` returned `unavailable` and no Strategy A ticket
+   could ever be created. Preflight now accepts the market authorization for the configured market only (US_STOCK for
+   market 100; HK_STOCK, quote-only or empty still fail); 9 tests.
+4. **Test isolation:** after PR #8 the suite read the live `trading.json` and 10 fail-closed tests failed (the merge was
+   not re-tested; the running code was unaffected). Tests now pin `tests/fixtures/trading.safe.json` through
+   `TRADING_CONFIG_PATH` and drop deployment flags from the environment. 230 passed.

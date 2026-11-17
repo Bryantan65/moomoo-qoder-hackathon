@@ -6,7 +6,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-CONFIG_PATH = ROOT / "config" / "trading.json"
+# TRADING_CONFIG_PATH lets the test suite pin its own safe config, independent of the deployed trading.json.
+CONFIG_PATH = Path(os.environ.get("TRADING_CONFIG_PATH") or ROOT / "config" / "trading.json")
 ENV_PATH = ROOT / ".env"
 
 
