@@ -1066,3 +1066,10 @@ Recorded from the VPS database and API log. Paper account 5829922; nothing was e
 7. **Open items:** live agent runs cost about 30 credits (Qoder report) against the approved ~165 credits/day budget, a
    cadence decision for the owner; cron day-of-month/day-of-week semantics may fire on weekends and 11-26, and nothing
    stops the deployments after 2026-11-27; agent-state 422s need Qoder to fix the payload or retry once.
+8. **Near miss at 15:45 ET, fixed.** After the covers filled (about 15:43), the flatten watchdog at 15:45 used the
+   agent's 15:42:41 snapshot. It was 139 s old (inside the 180 s limit) but taken before the fills, so it still showed
+   the shorts. The watchdog queued `eod-…-s1` buy tickets for all three. Executed, they would have left the account long
+   overnight. They were stopped only by `risk.py data_freshness` (bar 903 s old against a 900 s limit), which was not a
+   designed safeguard. Fix: a broker snapshot older than the latest agent-reported fill counts as stale
+   (`execution.last_fill_report_at`), so flatten, cycle and evaluation wait for the agent's next post. The regression
+   test fails on the previous code. 232 passed.
