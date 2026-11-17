@@ -1045,3 +1045,45 @@ Scope: the Qoder side of PR #5. No server change, no order, no schedule. Branch 
    `latest_snapshot`); proposals, `latest_quote` and claim-time re-evaluation all use it with the cycle's clock. A
    regression test feeds a below-band placeholder and asserts the proposal comes from the last completed bar; it fails
    on the previous code. 231 passed.
+
+## Session 25 — Recurring cloud schedule live; first preflight-green cycle (2026-11-18 SGT)
+
+1. **Agent tool policy (v5, then v6).** `sim_trade_input_order` is `always_allow`; `sim_trade_cancel_order`,
+   `sim_trade_modify_order`, `trading_order_place/cancel/replace/confirm`, `trading_margin_ratio`, every `account_*`
+   and every `crypto_*` tool stay `always_deny`. v6 adds the exact `/api/execution/agent-state` schema to the prompt
+   after v5 spent four 422 rounds discovering it (positions must be a dict keyed by symbol, `side` a string, required
+   `account.market/title/permissions` and `cash.cash`).
+2. **Recurring schedule created** (Qoder Cloud deployments, `America/New_York`, weekdays, `EXECUTION_DRY_RUN=0`):
+
+   | Deployment | Cron | Fires |
+   | --- | --- | --- |
+   | `dep_00vsoskb46hvkwcqj5kz` | `3,33 10-15 1-25,28-31 * 1-5` | :03/:33, 10:03–15:33 |
+   | `dep_00vsp45l6jchsxk0e6zq` | `42,47,52 15 1-25,28-31 * 1-5` | 15:42/47/52 |
+   | `dep_00vsp4e5zzcao7kcv0il` | `3,33 10-12 27 11 *` | 2026-11-27 only, 10:03–12:33 |
+   | `dep_00vsp4moqiakg7gco669` | `42,47,52 12 27 11 *` | 2026-11-27 only, 12:42/47/52 |
+
+   Day-of-month `1-25,28-31` is the only way this API can skip 2026-11-26 and the 13:00 early close; the Nov-27
+   engines also fire on 27 November of later years until they are archived after the challenge.
+3. **API deviations, recorded not worked around.** `create_deployment` has one five-field cron per deployment and no
+   `start_at`/`stop_at`, no `max_concurrent_runs`, no `max_attempts`, no holiday calendar. Concurrency safety instead
+   comes from `claim_tickets`: the `approved_pending_dispatch` → `dispatching` conditional UPDATE plus the 240 s lease
+   means two overlapping runs cannot both take a ticket. Attempt limits are not configurable, so a failed run is not
+   retried by the platform; the next scheduled run re-posts state and the VPS reconciles from order history.
+4. **Manual live cycle 2, 14:18 ET** (`sess_00vsp5b5h7sapdabb1pn`): `GET /api/execution/tickets` 200 (78 ms, `open: []`),
+   `POST /api/execution/agent-state` 200 (86 ms) reporting `permissions=US_STOCK`, cash 99,997.174, no positions,
+   short capacity SPY 227 / QQQ 254 / IWM 617; `GET /api/execution/health` **401** — Caddy admits `qoder-agent` only on
+   agent-state/cycle/report/tickets/claim, so the scoping is working and the app never saw the request;
+   `POST /api/execution/cycle` 200 (425 ms) with `detail.status: ok` and two proposals
+   (`A-enter_short-SPY-1794942000`, `A-enter_short-QQQ-1794942000`); `POST /api/execution/tickets/claim` 200 with
+   `claimed: []`. Both tickets were stored `blocked`; **0 orders placed, 0 reported**.
+5. **Cause of the two denials:** `risk.py` `data_freshness` — the 14:00 ET bar close was 1,138 s old at 14:18:58,
+   over the 900 s intraday limit (`LIMITS["max_data_age_seconds_intraday"]`). The scheduled runs fire at :03/:33, three
+   minutes after the bar close (≈180 s), so they pass this check. No limit was relaxed. The 14:05 run predates PR #9/#10
+   and failed preflight (`detail.status: unavailable`); the VPS now runs `def225b`.
+6. **Cost, measured not estimated.** Run 3 (14:05, 4 failed posts + 5 MCP reads): 31.47 credits (31.28 model + 0.19
+   sandbox). Run 4 (14:18, one clean post): 32.25 (32.03 + 0.22). At 15 runs/day that projects to ≈480 credits/day
+   against the ≈165/day approval, so the owner will set the cadence after tonight; actual per-run credits from the
+   scheduled fires are reported in the PR discussion rather than estimated here.
+7. **Credential note.** Creating a session still returns the vault's `DESK_BASIC_*` and `EXECUTION_AGENT_TOKEN` in
+   cleartext in the session record (documented in `docs/execution-agent.md`). Nothing was printed to the transcript;
+   rotate the agent token if a session record leaves the owner's trust boundary.

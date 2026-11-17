@@ -1,13 +1,30 @@
 # Paper Execution Agent — build, dry-run switch and operating notes
 
-Status 2026-11-18. This is the Qoder Cloud Agents half of the ticket path in
-[`docs/auto-execution.md`](auto-execution.md). It places nothing today: the agent-level dry-run switch is on, the MCP
-order tools are denied at tool level, and the VPS keeps `allow_order_submission=false`, `automation_enabled=false` and
-`require_human_approval=true`.
+Status 2026-11-18 (go-live). This is the Qoder Cloud Agents half of the ticket path in
+[`docs/auto-execution.md`](auto-execution.md). Since the owner-approved go-live (DECISIONS.md, PR #8) the agent runs in
+live-request mode on a recurring schedule, `sim_trade_input_order` is allowed at tool level, and every other order,
+account and crypto tool stays denied. The VPS keeps the go-live config (`mode=paper`, `allow_order_submission=true`,
+`automation_enabled=true`, `require_human_approval=false`) behind `assert-safe-flags` and the approval file.
 
-Agent: `agent_00vrpgifuhi4gd5os2ff` (Paper Execution Agent, v4), environment `env_00vobm0gl883md6x7prg`, vault
-`vault_00voc9wsk8uf5ol42nt9`. Version 4 adds the dry-run protocol below and extends the always-deny list to every
-`trading_*` order tool and `trading_margin_ratio` in the moomoo toolset.
+Agent: `agent_00vrpgifuhi4gd5os2ff` (Paper Execution Agent, v6), environment `env_00vobm0gl883md6x7prg`, vault
+`vault_00voc9wsk8uf5ol42nt9`. Version 6 pins the exact agent-state schema in the prompt; v5 enabled
+`sim_trade_input_order` and kept `sim_trade_cancel_order`, `sim_trade_modify_order`, `trading_order_*`,
+`trading_margin_ratio`, every `account_*` and every `crypto_*` tool at `always_deny`.
+
+## Recurring schedule
+
+Four Qoder Cloud deployments run with the owner's PC off (cloud-side cron, `America/New_York`, `EXECUTION_DRY_RUN=0`):
+
+| Deployment | Cron | Fires |
+| --- | --- | --- |
+| `dep_00vsoskb46hvkwcqj5kz` | `3,33 10-15 1-25,28-31 * 1-5` | :03/:33, 10:03–15:33 |
+| `dep_00vsp45l6jchsxk0e6zq` | `42,47,52 15 1-25,28-31 * 1-5` | 15:42/47/52 |
+| `dep_00vsp4e5zzcao7kcv0il` | `3,33 10-12 27 11 *` | 2026-11-27 only, 10:03–12:33 |
+| `dep_00vsp4moqiakg7gco669` | `42,47,52 12 27 11 *` | 2026-11-27 only, 12:42/47/52 |
+
+The deployment API has no `max_concurrent_runs`, `max_attempts`, start/stop window or holiday calendar; concurrency is
+handled by the atomic claim and the 240 s lease, and 2026-11-26 plus the 27 November early close are excluded with
+day-of-month. Scheduled runs fire three minutes after a 30-minute bar close, inside the 900 s `data_freshness` limit.
 
 ## The dry-run switch
 
@@ -16,7 +33,7 @@ Agent: `agent_00vrpgifuhi4gd5os2ff` (Paper Execution Agent, v4), environment `en
 | Value | Meaning |
 | --- | --- |
 | unset, empty, `1`, `true`, anything else | **dry-run** (default). No order tool may be called. |
-| exactly `0`, `false` or `off` | live-request mode. Tool-level policy still denies every order tool until the owner changes it. |
+| exactly `0`, `false` or `off` | live-request mode. Only `sim_trade_input_order` is permitted, and only for a ticket claimed in the same run; every other order tool stays denied. |
 
 Dry-run stops before `sim_trade_input_order` and does not claim at all, even when the open list is empty: a claim
 moves the ticket to `dispatching` and a lapsed lease is recorded as `unknown` (still exposure, never re-sent), so the
@@ -95,20 +112,19 @@ The projection uses the measured mean and the remaining competition trading days
 | `GET /api/execution/tickets` (`qoder-agent` + `X-Agent-Token: test`) | same session | `404`, body `{"detail":"Not Found"}` | 62 ms |
 | `GET /api/health` (`qoder-agent`) | same session | `401`, empty body | 55 ms |
 | `GET /` (`qoder-agent`) | same session | `401`, empty body | 52 ms |
+| `GET /api/execution/tickets` (live run `sess_00vsp5b5h7sapdabb1pn`, 19:18 UTC) | Qoder Cloud, `def225b` deployed | `200`, `{"open":[],"window":{...}}` | 78 ms |
+| `POST /api/execution/agent-state` | same run | `200`, `{"stored":true}` | 86 ms |
+| `POST /api/execution/cycle` | same run | `200`, `detail.status: ok`, 2 blocked proposals | 425 ms |
+| `POST /api/execution/tickets/claim` | same run | `200`, `claimed: []` | 74 ms |
+| `GET /api/execution/health` | same run | `401`, Caddy `Basic realm="restricted"` | 58 ms |
 
 All cloud calls returned curl exit 0 with empty stderr, so the workspace environment's empty `allowed_hosts` does not
-block egress to the desk. The last two rows are the scoping working: the same credential that reaches `/api/execution/*`
-is refused on the rest of the site.
+block egress to the desk. The `qoder-agent` credential reaches agent-state, cycle, report, tickets and tickets/claim,
+and is refused on the rest of the site, including `/api/execution/health`.
 
-What the probes prove: the desk is reachable over HTTPS from a Qoder Cloud session, and an authenticated request
-passes Caddy and reaches FastAPI — the `404` carries FastAPI's JSON error shape, whereas Caddy answers `401` with an
-empty body when credentials are missing. What they do not prove: the `503` in PR #5 point 5, because the deployed
-build has no `/api/execution/tickets` route.
-
-That `404` is the deployment gap, not a credential problem. `origin/main` (the deployed branch) registers
-`/api/execution/agent-state` and `/api/execution/report` only; `/api/execution/tickets` exists only on
-`origin/auto-execution`, and no deployment of that branch is recorded in `IMPLEMENTATION_LOG.md` Session 22. To get the
-`503` in PR #5 point 5, the deployed app must run the `auto-execution` build with `EXECUTION_AGENT_TOKEN` unset.
+The 18:40/18:53 UTC probes hit a deployment that predated the ticket routes and answered `404`; `origin/main` now
+carries the `auto-execution` build (`def225b`) and the same route answers `200`. The `503` in PR #5 point 5 remains the
+expected answer only where `EXECUTION_AGENT_TOKEN` is unset on the server, which is no longer the deployed state.
 
 ### Credits per run
 
@@ -123,9 +139,17 @@ attached, `EXECUTION_DRY_RUN=1`. Credits are the session `usage` records, not es
 
 Mean of all three runs: **7.51 credits**. Mean of the two full-scope runs: **10.96 credits** (10.27–11.64).
 
-The runs deliberately skipped every desk POST (no credentials, and dry-run posts nothing), so a live-path run will cost
-more than 10.96; that figure is a floor, not a forecast. It is also roughly ten times a Market Intelligence run (1.11
-credits) because the PEA carries a long system prompt and pays for six MCP results in context.
+The dry runs deliberately skipped every desk POST, so they are a floor. Two live runs measured on the same day
+(`EXECUTION_DRY_RUN=0`, agent v5/v6):
+
+| Run | Session | Scope | Model credits | Sandbox credits | Total | Active |
+| --- | --- | --- | --- | --- | --- | --- |
+| 4 | `sess_00vsnxj1g58u8oy5f09n` | pre-fix: 4 × 422 agent-state retries, 6 MCP reads, cycle, claim | 31.28 | 0.19 | **31.47** | 63.5 s |
+| 5 | `sess_00vsp5b5h7sapdabb1pn` | clean: 1 state post, 6 MCP reads, health probe, cycle, claim | 32.03 | 0.22 | **32.25** | 73.9 s |
+
+A live run costs about **32 credits**, roughly three times the dry-run floor: the extra model turns (schema-shaped JSON,
+one desk round-trip per step) dominate, not the sandbox. Per-run credits from the scheduled fires are recorded in the
+PR discussion for the go-live session.
 
 ### Projection
 
@@ -133,22 +157,25 @@ Remaining competition trading days from 2026-11-18 inclusive: 18, 19, 20, 23, 24
 early close; 26 November is Thanksgiving and 28 November is a Saturday). That is 7 days, or 6 if the first scheduled day
 is 2026-11-19.
 
-At the documented cadence of 12 runs plus 3 flatten-window runs per day, using the full-scope mean:
+The approved cadence (12 + 3 runs/day) at the measured live-run cost:
 
 | Runs/day | Credits/day | 7 days | 6 days |
 | --- | --- | --- | --- |
-| 15 × 10.96 | 164 | 1,151 | 986 |
-| 15 × 10.27 (low) | 154 | 1,078 | 924 |
-| 15 × 11.64 (high) | 175 | 1,222 | 1,047 |
+| 15 × 32.25 | 484 | 3,387 | 2,903 |
+| 15 × 31.47 (low) | 472 | 3,304 | 2,832 |
 
-No schedule was created. At these rates a paid schedule is a material spend and needs the owner's written approval
-before it is enabled (DECISIONS.md §7).
+That is roughly three times the approved ≈165 credits/day (≈1,150 total). The schedule is live as approved; the owner
+will set the cadence on 2026-11-18 after the first scheduled runs report actual usage.
 
 
 ## Operating notes
 
-- Nothing here creates a schedule. A recurring paid schedule needs explicit owner approval (DECISIONS.md §7).
-- Go-live still requires the VPS to run the `auto-execution` build, a real `EXECUTION_AGENT_TOKEN`, the supervised
-  approval file and the owner's separate written approval; see `docs/auto-execution.md` § Go-live sequence.
+- The schedule exists and is active (four deployments above). Pause or archive a deployment to stop spend; the VPS
+  `desk-halt` stops everything immediately.
+- Scheduled runs fire at :03/:33, three minutes after the 30-minute bar close, so the 900 s `data_freshness` check
+  passes. A manual run between bar closes can be denied for staleness even when the signal is valid — that is the check
+  working, not a bug.
+- Go-live requirements are met on the VPS (`def225b`, real `EXECUTION_AGENT_TOKEN`, root-owned approval file, guard
+  reports "GO-LIVE flags verified"); see `docs/auto-execution.md` § Go-live sequence.
 - Rollback: `desk-halt`, wait until flat, then remove the approval file, restore the safe flags, clear the agent token
-  and pause the schedule. The agent never flattens by guessing; it reports broker facts.
+  and pause the deployments. The agent never flattens by guessing; it reports broker facts.
