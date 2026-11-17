@@ -1006,9 +1006,12 @@ Scope: the Qoder side of PR #5. No server change, no order, no schedule. Branch 
 6. **Remaining blockers.** (a) `auto-execution` must be deployed before the `503` is observable; nothing else about the
    reachability path is now missing. (b) Egress was expected to fail on the environment's empty `allowed_hosts`; it does
    not, and the environment API has no networking field anyway. (c) Credential handling: the console's Add dialog offers
-   only Static Bearer and MCP OAuth, so the pair was created through
+   only Static Bearer and MCP OAuth, so credentials are created through
    `POST /api/v1/cloud/vaults/{vault_id}/credentials` with an `environment_variable` auth object. Creating a session
-   then returns the injected pair in cleartext in the session record's `environment_variables`, so the dashboard password
-   is visible to anyone who can read session records and must be rotated now that a probe has materialised it.
+   returns the injected pair in cleartext in the session record's `environment_variables`, so the vault now holds a
+   dedicated `qoder-agent` user that Caddy admits only on `/api/execution/*`, and the operator password was rotated; scope
+   is the mitigation for the session-record exposure, not secrecy. A post-rotation probe (session
+   `sess_00vsmx89rg2kgwue5kq4`, 0.17 credits) confirmed `qoder-agent`: `/healthz` `200` in 70 ms, `/api/execution/tickets`
+   `404` in 62 ms (auth passed), `/api/health` and `/` `401` (scoped out).
 7. **No code touched.** Docs only; the 221 backend tests and `tsc -b` from Session 22 are unchanged. No order tool was
    called in any run, and account `5825020` was not read.

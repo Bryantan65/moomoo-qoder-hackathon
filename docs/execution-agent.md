@@ -27,18 +27,22 @@ dry-run reads `GET /api/execution/tickets` instead and lists what a live run wou
 
 - `DESK_BASE_URL` — default `https://desk.15-235-140-46.sslip.io`.
 - Dashboard basic auth — injected into the session as environment-variable credentials from the Qoder vault. The agent
-  may list variable **names** to find the pair; it never prints, echoes or logs the values.
+  may list variable **names** to find the pair; it never prints, echoes or logs the values. Since 2026-11-17 the vault
+  holds a dedicated user, `qoder-agent`, whose Caddy access is scoped to `/healthz` and `/api/execution/*`; the operator's
+  own `desk` user keeps the rest of the site. A valid `qoder-agent` pair returns `401` on `/` and `/api/health`, which is
+  the scoping working, not a bad password.
 - `EXECUTION_AGENT_TOKEN` — sent as `X-Agent-Token`. The reachability check in PR #5 point 5 uses the literal `test`.
   Without a real token the server answers `503 Agent reporting is disabled`, which is the expected result today.
 
 No credential is written to the repository, the transcript or a report file.
 
 Caveat observed 2026-11-17: a vault `environment_variable` credential is not hidden from the control plane. Creating a
-session returns the injected pair in cleartext in the session record's `environment_variables`, so the dashboard
-password must be treated as exposed to anyone who can read session records, and rotated after any probe that materialises
-it. The Qoder console's Add-credential dialog offers only Static Bearer and MCP OAuth; the pair was created through
-`POST /api/v1/cloud/vaults/{vault_id}/credentials` with `{"auth":{"type":"environment_variable", "secret_name": ...,
-"secret_value": ...}}`.
+session returns the injected pair in cleartext in the session record's `environment_variables`, so the agent password is
+readable by anyone who can read session records. The mitigation in place is scope, not secrecy: the session pair belongs
+to `qoder-agent`, which Caddy admits only on `/api/execution/*`. Rotate it whenever a session record has been shared
+outside that trust boundary. The Qoder console's Add-credential dialog offers only Static Bearer and MCP OAuth; the pair
+was created through `POST /api/v1/cloud/vaults/{vault_id}/credentials` with `{"auth":{"type":"environment_variable",
+"secret_name": ..., "secret_value": ...}}`.
 
 ## Reachability check (PR #5 point 5)
 
@@ -87,9 +91,14 @@ The projection uses the measured mean and the remaining competition trading days
 | `GET /healthz` (no credentials) | Qoder Cloud session `sess_00vsltmnkp0qp0jt9w0h`, 2026-11-17 18:40 UTC | `200`, body `ok` | 57 ms |
 | `GET /healthz` (basic auth from vault) | same cloud session | `200`, body `ok` | 52 ms |
 | `GET /api/execution/tickets` (basic auth + `X-Agent-Token: test`) | same cloud session | `404`, body `{"detail":"Not Found"}` | 58 ms |
+| `GET /healthz` (no credentials) | Qoder Cloud session `sess_00vsmx89rg2kgwue5kq4`, 2026-11-17 18:53 UTC, user `qoder-agent` after rotation | `200`, body `ok` | 70 ms |
+| `GET /api/execution/tickets` (`qoder-agent` + `X-Agent-Token: test`) | same session | `404`, body `{"detail":"Not Found"}` | 62 ms |
+| `GET /api/health` (`qoder-agent`) | same session | `401`, empty body | 55 ms |
+| `GET /` (`qoder-agent`) | same session | `401`, empty body | 52 ms |
 
-All three cloud calls returned curl exit 0 with empty stderr, so the workspace environment's empty `allowed_hosts`
-does not block egress to the desk.
+All cloud calls returned curl exit 0 with empty stderr, so the workspace environment's empty `allowed_hosts` does not
+block egress to the desk. The last two rows are the scoping working: the same credential that reaches `/api/execution/*`
+is refused on the rest of the site.
 
 What the probes prove: the desk is reachable over HTTPS from a Qoder Cloud session, and an authenticated request
 passes Caddy and reaches FastAPI — the `404` carries FastAPI's JSON error shape, whereas Caddy answers `401` with an
