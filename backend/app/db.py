@@ -267,6 +267,95 @@ CREATE TABLE IF NOT EXISTS reconciliation_runs (
     status      TEXT NOT NULL,
     detail_json TEXT NOT NULL DEFAULT '{}'
 );
+
+-- Read-only observations pulled from the broker. They never feed the execution engine
+-- ledger: a supervised/manual order appears here precisely because the engine did not route it.
+CREATE TABLE IF NOT EXISTS broker_orders (
+    account_id      TEXT NOT NULL,
+    broker_order_id TEXT NOT NULL,
+    market          INTEGER NOT NULL,
+    symbol          TEXT NOT NULL,
+    stock_name      TEXT,
+    side            TEXT NOT NULL,
+    qty             REAL NOT NULL,
+    order_type      TEXT NOT NULL,
+    status_code     INTEGER NOT NULL,
+    status          TEXT NOT NULL,
+    cum_qty         REAL NOT NULL DEFAULT 0,
+    avg_fill_price  REAL,
+    order_time_type INTEGER,
+    remark          TEXT,
+    create_us       INTEGER NOT NULL,
+    update_us       INTEGER,
+    create_ts       TEXT NOT NULL,
+    update_ts       TEXT,
+    source          TEXT NOT NULL,
+    first_seen_at   TEXT NOT NULL,
+    observed_at     TEXT NOT NULL,
+    raw_json        TEXT NOT NULL DEFAULT '{}',
+    PRIMARY KEY (account_id, broker_order_id)
+);
+CREATE INDEX IF NOT EXISTS idx_broker_orders_time ON broker_orders(account_id, create_us DESC);
+
+CREATE TABLE IF NOT EXISTS broker_fills (
+    account_id      TEXT NOT NULL,
+    broker_order_id TEXT NOT NULL,
+    symbol          TEXT NOT NULL,
+    side            TEXT NOT NULL,
+    qty             REAL NOT NULL,
+    price           REAL NOT NULL,
+    filled_us       INTEGER NOT NULL,
+    filled_ts       TEXT NOT NULL,
+    fee             REAL,
+    fee_source      TEXT NOT NULL DEFAULT 'not_reported',
+    source          TEXT NOT NULL,
+    first_seen_at   TEXT NOT NULL,
+    observed_at     TEXT NOT NULL,
+    raw_json        TEXT NOT NULL DEFAULT '{}',
+    PRIMARY KEY (account_id, broker_order_id)
+);
+CREATE INDEX IF NOT EXISTS idx_broker_fills_time ON broker_fills(account_id, filled_us DESC);
+
+CREATE TABLE IF NOT EXISTS broker_accounts (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id        TEXT NOT NULL,
+    market            TEXT NOT NULL,
+    ts                TEXT NOT NULL,
+    total_asset       REAL,
+    cash              REAL,
+    market_value      REAL,
+    long_market_value REAL,
+    short_market_value REAL,
+    buying_power      REAL,
+    hold              REAL,
+    positions_json    TEXT NOT NULL DEFAULT '[]',
+    source            TEXT NOT NULL,
+    raw_json          TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_broker_accounts_ts ON broker_accounts(account_id, ts DESC);
+
+CREATE TABLE IF NOT EXISTS broker_reconciliations (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts          TEXT NOT NULL,
+    account_id  TEXT NOT NULL,
+    status      TEXT NOT NULL,
+    routing     TEXT NOT NULL,
+    detail_json TEXT NOT NULL DEFAULT '{}'
+);
+
+CREATE TABLE IF NOT EXISTS broker_sync_runs (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts          TEXT NOT NULL,
+    account_id  TEXT NOT NULL,
+    status      TEXT NOT NULL,
+    orders_seen INTEGER NOT NULL DEFAULT 0,
+    orders_new  INTEGER NOT NULL DEFAULT 0,
+    fills_seen  INTEGER NOT NULL DEFAULT 0,
+    fills_new   INTEGER NOT NULL DEFAULT 0,
+    snapshot    TEXT NOT NULL DEFAULT 'skipped',
+    error       TEXT,
+    duration_ms INTEGER
+);
 """
 
 

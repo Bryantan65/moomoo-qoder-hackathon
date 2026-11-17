@@ -776,3 +776,61 @@ approval, CLI re-login, order authorization).
    crypto, futures or margin tool was called; the Paper Execution Agent's cloud definition was not modified. Total
    orders submitted: two, one per explicit approval.
 9. **Checks.** `python -m pytest tests -q` → **174 passed**; `npx tsc -b` clean.
+
+## Session 17 — One-off MIA validation: live cloud run → ingest → dedupe proof (2026-11-17)
+
+1. **One session, read-only.** `create_session` on agent `agent_00vobltbb75s0ery4rsm` v3, `env_00vobm0gl883md6x7prg`,
+   vault `vault_00voc9wsk8uf5ol42nt9` → `sess_00vs2okdz4pa8i387g8p`, title "MIA 2026-11-17 10:05 ET live validation".
+   The brief asked for 30m bars, session VWAP, 14-session time-of-day sigma, band rules, three news searches and one
+   trailing JSON block. No schedule, deployment or automation was created.
+2. **Result.** Newest completed bar 2026-11-17 10:00 ET (bar_ts 1794927600), ~7 min old, fresh. SPY 739.33 inside
+   735.263–743.183 (σ 0.4369 %, VWAP 738.8530); QQQ 662.47 inside 656.774–667.632 (σ 0.7519 %, VWAP 661.8233);
+   IWM 272.49 inside 270.793–274.021 (σ 0.3960 %, VWAP 272.3633). Zero proposals, three `inside_band` rejections,
+   status `completed`, 1.5 credits. Bands agree with the local Strategy A run `signal_A_1794927600` for the same bar.
+3. **Timestamp anchor.** The event API returned `processed_at` 2026-11-17T15:07:17.635201Z and no `created_at`; that
+   platform time was used unchanged as `session_finished_at`. Agent `run_ts` 15:07:12Z → drift −5 s, below the 120 s
+   threshold, so no timestamp note.
+4. **Ingest and dedupe.** Same body posted twice: `ingested` then `duplicate`, both `run_id=cloud_mi_1794928037`,
+   `source=qca-pull`. The endpoint's `rejected` counter read 0 because it only counts payload `stale` entries; the agent's
+   three `inside_band` rejections stay in the request payload and the stored summary. Evidence:
+   `data/tonight-cloud-2026-11-17.json`. Scope: one session, no orders, no account query, no schedules or deployments.
+
+## Session 18 — Read-only broker order import and reconciliation (2026-11-17)
+
+1. **Purpose.** Close the dashboard integration gap left by the supervised round trip: the competition paper account has
+   two broker-confirmed trades (BUY 3326747, SELL 3326755) that the automated engine never routed, and Overview still read
+   "no account snapshot yet". Scope is read-only observation; no order-submission path was added.
+2. **Transport.** The backend calls the local moomoo CLI rather than the MCP, because the sync runs server-side. The
+   structural guard in `backend/app/moomoo.py` now allowlists exact `sim` read prefixes only — `sim account funds`,
+   `sim account list`, `sim order history`, `sim order list`, `sim position` — and rejects every other `sim` subcommand
+   (buy/sell/place/modify/cancel). Tests cover both directions.
+3. **Observation tables.** `broker_orders` (PK account + broker order id), `broker_fills` (one aggregate row per order),
+   `broker_accounts` (equity/positions snapshot), `broker_reconciliations` and `broker_sync_runs` are new and deliberately
+   separate from `paper_orders` / `execution_fills` / `execution_positions`, which the import only ever reads.
+4. **Idempotency.** Orders and fills upsert on the natural key `(account_id, broker_order_id)`; account snapshots insert
+   only when funds or positions differ from the last row; reconciliation decisions log only when status, routing and the
+   stable detail (ignoring the pull timestamp) change. Live proof: two consecutive POSTs returned `orders.new 2 → 0`,
+   `fills.new 2 → 0`, `snapshot recorded → unchanged`, still one equity point and one resolution decision.
+5. **Imported trades.** 3326747 SPY BUY 1 @ 738.79 (10:00:53 ET, remark `smoke-buy-1`) and 3326755 SPY SELL
+   1 @ 737.954 (10:02:44 ET, remark `close-long-3326747`), both filled market orders created 2026-11-17 15:00:53Z / 15:02:44Z. The
+   simulation API reports cumulative fill quantity and no commission, so fees are stored as NULL with `fee_source =
+   not_reported` — no estimate is invented.
+6. **Reconciliation.** Broker positions (flat), engine ledger (flat), broker orders vs `paper_orders.broker_order_id`
+   (2 `supervised_unrouted`), and cash vs the agent-reported `execution.cash` ($99,997.174, drift $0.00). Status `match`,
+   routing `supervised_unrouted`. A failed order-history pull reports routing `unavailable` instead of claiming engine
+   orders are missing, and mismatches are reported, never auto-healed.
+7. **Dashboard.** Overview PAPER EQUITY now reads the broker snapshot: **$99,997.17**, source `moomoo-broker-sync`,
+   "broker-verified, read-only"; cumulative P&L −$2.83. Trade Journal has a "Broker trades" tab showing both orders marked
+   supervised/manual with the no-fee note. Execution Desk has a read-only "Broker reconciliation" card (status, last
+   sync, source, 2 observed · 2 not engine-routed, cash drift, Sync/Recompare); the operator control card is retitled
+   "Engine reconciliation (operator)".
+8. **Permissions.** `/api/broker` is read-only and unauthenticated like other read endpoints; `/api/broker/sync` and
+   `/api/broker/reconcile` are loopback-only, matching the existing cloud-ingest pattern. No operator token is required
+   for broker observation. CONTROL_TOKEN remains unset and is still required only for engine submit/reconcile/flatten/
+   heartbeat, so the top bar still shows CONTROL LOCKED.
+9. **Safety unchanged.** `execution.mode=dry_run`, `allow_order_submission=false`, `automation_enabled=false`,
+   `delivery_enabled=false`; no order was placed, modified, cancelled or transferred in this session.
+10. **Checks.** `python -m pytest tests -q` → **183 passed** (9 new in `backend/tests/test_broker_sync.py`); `npx tsc -b`
+    clean; browser verification of Overview, Trade Journal → Broker trades and Execution Desk, including a live
+    "Recompare" click.
+

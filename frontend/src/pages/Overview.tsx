@@ -16,6 +16,7 @@ export default function Overview({ navigate }: { navigate: (route: string) => vo
   const [health, setHealth] = useState<Health | null>(null);
   const [verify, setVerify] = useState<AccountVerifyResult | null>(null);
   const [imports, setImports] = useState<ImportResult[] | null>(null);
+  const [syncNote, setSyncNote] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -63,9 +64,30 @@ export default function Overview({ navigate }: { navigate: (route: string) => vo
     }
   };
 
+  const runBrokerSync = async () => {
+    setBusy("broker");
+    setError(null);
+    setSyncNote(null);
+    try {
+      const result = await api.brokerSync();
+      const recon = result.reconciliation;
+      setSyncNote(
+        `${result.orders.seen} broker order(s) observed, ${result.orders.new} new · ${result.fills.seen} fill(s) · ` +
+          `account ${result.snapshot}${recon ? ` · reconciliation ${recon.status}` : ""}` +
+          (result.errors.length ? ` · errors: ${result.errors.join("; ")}` : ""),
+      );
+      await load();
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : String(exc));
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const curve = (data?.equity_curve ?? []).map((p) => ({ ts: Math.round(new Date(p.ts).getTime() / 1000), value: p.equity }));
   const loggedIn = Boolean(health?.moomoo_cli.logged_in);
   const dataReady = Boolean(health?.latest_bar);
+  const brokerVerified = data?.account.source === "moomoo-broker-sync";
 
   return (
     <div className="page">
@@ -89,12 +111,16 @@ export default function Overview({ navigate }: { navigate: (route: string) => vo
       <div className="grid grid-4">
         <Stat
           label="Paper equity"
-          value={money(data?.account.total_asset, 0)}
-          hint={data?.account.as_of ? `snapshot ${relative(data.account.as_of)}` : "no account snapshot yet"}
+          value={money(data?.account.total_asset)}
+          hint={
+            data?.account.as_of
+              ? `${brokerVerified ? "broker-verified, read-only · " : "snapshot "}${relative(data.account.as_of)}`
+              : "no account snapshot yet"
+          }
         />
         <Stat
           label="Cumulative P&L"
-          value={data?.pnl.cumulative !== null && data?.pnl.cumulative !== undefined ? money(data.pnl.cumulative, 0) : "—"}
+          value={data?.pnl.cumulative !== null && data?.pnl.cumulative !== undefined ? money(data.pnl.cumulative) : "—"}
           hint={data?.pnl.cumulative_pct !== null && data?.pnl.cumulative_pct !== undefined ? signedPct(data.pnl.cumulative_pct) : "vs US$100,000 start"}
           tone={(data?.pnl.cumulative ?? 0) > 0 ? "positive" : (data?.pnl.cumulative ?? 0) < 0 ? "negative" : "neutral"}
         />
@@ -115,25 +141,34 @@ export default function Overview({ navigate }: { navigate: (route: string) => vo
       <div className="grid grid-2-1">
         <Card
           title="Account equity"
-          action={<span className="sub">paper snapshots only</span>}
+          action={<span className="sub">{brokerVerified ? "broker-verified · read-only" : "paper snapshots only"}</span>}
         >
           {curve.length > 1 ? (
             <LineChart points={curve} initial={100_000} formatValue={(v) => compactMoney(v)} />
           ) : (
-            <Empty title="No equity history yet">
-              Verify the competition account to capture a funds snapshot. Snapshots are stored server-side and charted from real
-              moomoo data only — nothing is estimated.
+            <Empty title={brokerVerified ? "One broker snapshot captured" : "No equity history yet"}>
+              {brokerVerified
+                ? "The chart grows as new broker observations differ from the last one. Repeated syncs never duplicate a point."
+                : "Sync the broker account read-only (funds, positions and orders) to capture a verified equity point. Values chart from real moomoo data only — nothing is estimated."}
             </Empty>
           )}
           <div className="row" style={{ marginTop: 14 }}>
             <button className="btn btn-primary" onClick={runVerify} disabled={busy !== null}>
               {busy === "verify" ? "Verifying…" : "Verify competition account"}
             </button>
+            <button className="btn" onClick={runBrokerSync} disabled={busy !== null}>
+              {busy === "broker" ? "Syncing broker…" : "Sync broker (read-only)"}
+            </button>
             <button className="btn" onClick={runImport} disabled={busy !== null}>
               {busy === "import" ? "Importing…" : "Import market data"}
             </button>
             <span className="small muted">{loggedIn ? "moomoo CLI linked" : "moomoo CLI not authenticated"}</span>
           </div>
+          {syncNote && (
+            <p className="small muted" style={{ marginTop: 10 }}>
+              {syncNote}
+            </p>
+          )}
           {verify && (
             <div className="check-list" style={{ marginTop: 14 }}>
               {verify.checks.map((c) => (
@@ -194,6 +229,10 @@ export default function Overview({ navigate }: { navigate: (route: string) => vo
           <Row label="Buying power" value={money(data?.account.buying_power, 0)} />
           <Row label="Cash" value={money(data?.account.cash, 0)} />
           <Row label="Positions value" value={money(data?.account.market_value, 0)} />
+          <Row
+            label="Equity source"
+            value={brokerVerified ? <Badge tone="green">broker sync · read-only</Badge> : <span className="small muted">account snapshot</span>}
+          />
           <Row label="Latest bar" value={health?.latest_bar ? relative(health.latest_bar) : "none ingested"} />
           <Row label="Execution mode" value={<span className="mono">{health?.execution.mode ?? "dry_run"}</span>} />
           <Row label="Order routing" value={<Badge tone="gray">disabled</Badge>} />

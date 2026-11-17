@@ -62,6 +62,16 @@ _ALLOWED_TOP = {
     "order-book",
 }
 
+# `sim order` is a write namespace (buy/sell/place/modify/cancel); only its two listing
+# subcommands are read-only and therefore allowlisted as exact prefixes.
+_SIM_READ_PREFIXES = (
+    ("sim", "account", "funds"),
+    ("sim", "account", "list"),
+    ("sim", "order", "history"),
+    ("sim", "order", "list"),
+    ("sim", "position"),
+)
+
 
 @dataclass
 class CliResult:
@@ -75,9 +85,14 @@ class CliResult:
 def _guard(args: list[str]) -> None:
     if not args:
         raise CommandNotAllowed("empty command")
-    if args[0] not in _ALLOWED_TOP:
+    lowered = [arg.lower() for arg in args]
+    if lowered[0] not in _ALLOWED_TOP:
         raise CommandNotAllowed(f"command not allowlisted: {args[0]}")
-    for token in (a.lower() for a in args):
+    if lowered[0] == "sim":
+        if any(tuple(lowered[: len(prefix)]) == prefix for prefix in _SIM_READ_PREFIXES):
+            return
+        raise CommandNotAllowed(f"sim subcommand is not read-only: {' '.join(args[:3])}")
+    for token in lowered:
         if token in _FORBIDDEN_TOKENS:
             raise CommandNotAllowed(f"read-only guard blocked token: {token}")
 
@@ -230,6 +245,36 @@ def account_funds(account_id: str) -> CliResult:
 
 def positions(account_id: str) -> CliResult:
     return run(["position", "--account", account_id])
+
+
+def sim_history_orders(
+    account_id: str,
+    market: str = "US",
+    start_us: int | None = None,
+    end_us: int | None = None,
+    page_size: int = 50,
+    next_key: str | None = None,
+) -> CliResult:
+    args = ["sim", "order", "history", "-a", account_id, "-m", market, "--page-size", str(page_size)]
+    if start_us is not None:
+        args.extend(["--start", str(start_us)])
+    if end_us is not None:
+        args.extend(["--end", str(end_us)])
+    if next_key:
+        args.extend(["--next-key", next_key])
+    return run(args)
+
+
+def sim_open_orders(account_id: str, market: str = "US") -> CliResult:
+    return run(["sim", "order", "list", "-a", account_id, "-m", market])
+
+
+def sim_positions(account_id: str, market: str = "US") -> CliResult:
+    return run(["sim", "position", "-a", account_id, "-m", market])
+
+
+def sim_funds(account_id: str) -> CliResult:
+    return run(["sim", "account", "funds", "-a", account_id])
 
 
 def news_by_security(symbol: str, page_size: int = 20) -> CliResult:

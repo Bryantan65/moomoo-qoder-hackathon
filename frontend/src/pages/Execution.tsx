@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   api,
+  type BrokerReconciliation,
+  type BrokerView,
   type ExecutionEvaluation,
   type ExecutionIntentPayload,
   type ExecutionProposal,
@@ -47,11 +49,16 @@ export default function Execution() {
   const [proposals, setProposals] = useState<ExecutionProposalsResult | null>(null);
   const [evaluation, setEvaluation] = useState<{ key: string; result: ExecutionEvaluation } | null>(null);
   const [recon, setRecon] = useState<ExecutionReconcile | null>(null);
+  const [broker, setBroker] = useState<BrokerView | null>(null);
+  const [brokerRecon, setBrokerRecon] = useState<BrokerReconciliation | null>(null);
+  const [brokerNote, setBrokerNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      setData(await api.execution());
+      const [status, brokerView] = await Promise.all([api.execution(), api.broker()]);
+      setData(status);
+      setBroker(brokerView);
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : String(exc));
     }
@@ -97,6 +104,31 @@ export default function Execution() {
       await api.executionHeartbeat();
       await load();
     });
+
+  const syncBroker = () =>
+    run(async () => {
+      setBrokerNote(null);
+      const result = await api.brokerSync();
+      setBrokerRecon(result.reconciliation);
+      setBrokerNote(
+        `Read-only sync ${result.status}: ${result.orders.seen} order(s), ${result.fills.seen} fill(s), snapshot ${result.snapshot}` +
+          (result.errors.length ? ` · ${result.errors.join("; ")}` : ""),
+      );
+      await load();
+    });
+
+  const recompareBroker = () =>
+    run(async () => {
+      const result = await api.brokerReconcile();
+      setBrokerRecon(result);
+      setBrokerNote("Recompared the last stored broker book with the engine ledger.");
+      await load();
+    });
+
+  const brokerAccount = broker?.account;
+  const brokerR = brokerRecon ?? broker?.reconciliation ?? null;
+  const brokerTone =
+    brokerR?.status === "match" ? "green" : brokerR?.status === "mismatch" ? "red" : brokerR ? "amber" : "gray";
 
   const config = data?.config;
   const failing = data?.preflight.checks.filter((c) => !c.passed) ?? [];
@@ -177,7 +209,59 @@ export default function Execution() {
             </p>
           </Card>
 
-          <Card title="Reconciliation" action={<Badge tone={recon?.status === "match" ? "green" : recon ? "amber" : "gray"}>{recon?.status ?? data?.reconciliation?.status ?? "not run"}</Badge>}>
+          <Card
+            title="Broker reconciliation"
+            action={<Badge tone={brokerTone}>{brokerR ? `${brokerR.status} · read-only` : "no sync yet"}</Badge>}
+          >
+            <Row
+              label="Last broker sync"
+              value={<span className="mono">{broker?.sync ? `${relative(broker.sync.ts)} (${broker.sync.status})` : "never"}</span>}
+            />
+            <Row label="Source" value={<span className="mono small">{brokerAccount?.source ?? "moomoo-cli:sim-read"}</span>} />
+            <Row
+              label="Broker orders"
+              value={<span className="mono">{broker?.orders.length ?? 0} observed · {brokerR?.detail.counts.supervised_unrouted ?? 0} not engine-routed</span>}
+            />
+            <Row
+              label="Cash drift"
+              value={
+                brokerR?.detail.cash_drift !== null && brokerR?.detail.cash_drift !== undefined
+                  ? <span className={`mono ${Math.abs(brokerR.detail.cash_drift) > 0.01 ? "neg" : "pos"}`}>{money(brokerR.detail.cash_drift)}</span>
+                  : <span className="small muted">no agent snapshot to compare</span>
+              }
+            />
+            {brokerR?.detail.position_mismatches.length ? (
+              <div className="list-stack" style={{ marginTop: 8 }}>
+                {brokerR.detail.position_mismatches.map((m) => (
+                  <div className="row-between small" key={m.symbol}>
+                    <span className="mono">{m.symbol}</span>
+                    <span className="neg">broker {m.broker_qty} · ledger {m.ledger_qty}</span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="small muted" style={{ margin: "8px 0 0", lineHeight: 1.6 }}>
+                {brokerR
+                  ? `Broker book and engine ledger agree${brokerR.detail.broker_positions.length ? "" : " (both flat)"}. Checked ${relative(brokerR.ts)}.`
+                  : "Sync the broker read-only to compare its book and order history with the app."}
+              </p>
+            )}
+            <div className="row" style={{ marginTop: 12 }}>
+              <button className="btn" disabled={busy} onClick={syncBroker}>
+                Sync broker
+              </button>
+              <button className="btn" disabled={busy || !broker?.sync} onClick={recompareBroker}>
+                Recompare
+              </button>
+            </div>
+            {brokerNote && <p className="small muted" style={{ marginTop: 8 }}>{brokerNote}</p>}
+            <p className="small muted" style={{ marginBottom: 0, lineHeight: 1.6 }}>
+              Read-only: funds, positions and order history are pulled through the allowlisted moomoo CLI. Supervised/manual
+              orders are stored separately and never become engine tickets. Nothing is auto-healed.
+            </p>
+          </Card>
+
+          <Card title="Engine reconciliation (operator)" action={<Badge tone={recon?.status === "match" ? "green" : recon ? "amber" : "gray"}>{recon?.status ?? data?.reconciliation?.status ?? "not run"}</Badge>}>
             {recon?.mismatches?.length ? (
               <div className="list-stack">
                 {recon.mismatches.map((m) => (
