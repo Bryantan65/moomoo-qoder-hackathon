@@ -834,3 +834,28 @@ approval, CLI re-login, order authorization).
     clean; browser verification of Overview, Trade Journal → Broker trades and Execution Desk, including a live
     "Recompare" click.
 
+## Session 19 — VPS deployment assets pushed for review (2026-11-18)
+
+1. **Branch, not main.** The deployment files were committed on `deploy-assets` and pushed to `origin`; `main` was not
+   pushed. Nothing was executed against the VPS and no server was accessed.
+2. **Deployment decision.** The VPS will run natively (Ubuntu 24.04, systemd, Python 3.12 venv, existing Caddy 2.6.2).
+   The Docker Compose material is committed unchanged as reference for the reviewer; no file was rewritten for Docker
+   and no new Docker file was added.
+3. **What is in `deploy/`.** Compose stack, backend and web Dockerfiles, Caddyfile, `.env.example`, six systemd unit
+   families in ten files (stack, signals, backup, opscheck, auth, failure alert), four scripts (backup, restore, alert,
+   opscheck) and a README with a per-file inventory and assumptions: ports, paths, users, env vars, hostnames and
+   Docker dependency.
+4. **Open facts recorded in the README.** Token path `%USERPROFILE%\.moomoo\token.json` observed on Windows, with
+   `os.UserHomeDir`, `.moomoo` and `token.json` strings in the 0.5.0 binary (the Linux/macOS `$HOME` path is inferred and
+   marked not verified); token lifetime 7200 s with a refresh at 22:21:29 SGT evidenced by the expiry change and the
+   token file mtime (the triggering command is unverified); current login is quote-only (`quote:read`, `quote:write`,
+   `trade=false`); one observed run consumed the 10:00 ET bar at 10:00:27 ET (`bar_age_seconds=27`), with first-bar
+   volume still partially populated and other slots unverified.
+5. **Lock relocation.** `signal_runner.LOCK_PATH` now derives from `settings.db_path.parent`, so the deployed code
+   directory can be read-only. A new subprocess test sets `TRADING_DB_PATH` and asserts the lock sits next to the DB.
+6. **No configuration changes.** `allow_order_submission`, `automation_enabled`, `mode`, `MOOMOO_ALLOW_ORDERS`,
+   `EXECUTION_AUTOMATION` and `EXECUTION_AGENT_TOKEN` are unchanged; `backend/app/risk.py` is untouched; no order
+   routing was added; no cloud schedule or paid resource was created.
+7. **Checks.** `python -m pytest tests -q` → **184 passed**; `npx tsc -b` clean (exit 0). `docker compose config`
+   validated earlier with a throwaway env (since deleted); images were not built locally.
+
