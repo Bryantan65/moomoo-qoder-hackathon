@@ -1,0 +1,20 @@
+#!/bin/sh
+# Read-only `moomoo auth status`; logs only status/expiry/permissions, never token material.
+# Exit 1 when not logged in so OnFailure alerts.
+set -eu
+/opt/trading-desk/runtime/bin/moomoo auth status --format json 2>&1 | /usr/bin/python3 -I -c '
+import json, sys, datetime as dt
+raw = sys.stdin.read()
+try:
+    d = json.loads(raw[raw.index("{"):])
+except Exception:
+    print("auth: unparsable CLI output (suppressed)"); sys.exit(1)
+d = d.get("data", d) if isinstance(d.get("data"), dict) else d
+tok = d.get("token") or {}
+status = str(tok.get("status") or d.get("status") or "unknown")
+exp = tok.get("expires_at") or d.get("expires_at")
+exp_s = dt.datetime.fromtimestamp(int(exp), dt.timezone.utc).isoformat() if exp else None
+perms = d.get("permissions")
+print(json.dumps({"status": status, "expires_at": exp_s, "permissions": perms}))
+sys.exit(0 if status.replace("_", " ").lower() == "logged in" else 1)
+'

@@ -1,0 +1,20 @@
+#!/bin/sh
+# Refuses to start any trading-desk unit unless every order/automation flag is off.
+# Fails closed: a missing or unparsable config also refuses.
+set -eu
+CONFIG=/opt/trading-desk/app/config/trading.json
+fail() { echo "REFUSING TO START: $*" >&2; exit 1; }
+
+case "${MOOMOO_ALLOW_ORDERS:-false}" in false|0|no|"") ;; *) fail "MOOMOO_ALLOW_ORDERS=${MOOMOO_ALLOW_ORDERS}";; esac
+case "${EXECUTION_AUTOMATION:-false}" in false|0|no|"") ;; *) fail "EXECUTION_AUTOMATION=${EXECUTION_AUTOMATION}";; esac
+[ -z "${EXECUTION_AGENT_TOKEN:-}" ] || fail "EXECUTION_AGENT_TOKEN is set (agent reporting must stay disabled)"
+[ "${MOOMOO_ACCOUNT_ID:-}" = "5829922" ] || fail "MOOMOO_ACCOUNT_ID must be the competition paper account"
+
+/opt/trading-desk/venv/bin/python - "$CONFIG" <<'PY' || fail "config/trading.json enables orders or automation"
+import json, sys
+e = json.load(open(sys.argv[1]))["execution"]
+ok = (e.get("allow_order_submission") is False and e.get("automation_enabled") is False
+      and e.get("mode") == "dry_run" and e.get("require_human_approval") is True)
+sys.exit(0 if ok else 1)
+PY
+echo "safe flags verified: orders off, automation off, dry_run, account 5829922"

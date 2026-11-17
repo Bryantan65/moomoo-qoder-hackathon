@@ -1,0 +1,45 @@
+[Unit]
+Description=Strategy A 30-minute signal run (signal-only, no orders)
+After=network-online.target trading-desk-api.service
+Wants=network-online.target
+OnFailure=trading-desk-alert@%N.service
+
+[Service]
+Type=oneshot
+User=trading-desk
+Group=trading-desk
+EnvironmentFile=/etc/trading-desk/desk.env
+Environment=HOME=/var/lib/trading-desk
+Environment=PATH=/opt/trading-desk/runtime/bin:/opt/trading-desk/venv/bin:/usr/bin:/bin
+Environment=PYTHONUNBUFFERED=1
+WorkingDirectory=/opt/trading-desk/app/backend
+ExecCondition=/opt/trading-desk/venv/bin/python /opt/trading-desk/bin/rth-bar-gate.py
+ExecStartPre=/opt/trading-desk/bin/assert-safe-flags
+ExecStart=/opt/trading-desk/venv/bin/python -m app.signal_runner
+TimeoutStartSec=10min
+MemoryMax=450M
+CPUQuota=100%
+TasksMax=64
+Nice=5
+ReadWritePaths=/var/lib/trading-desk
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+UMask=0027
+SyslogIdentifier=trading-desk-signal

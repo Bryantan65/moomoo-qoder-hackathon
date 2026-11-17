@@ -1,0 +1,13 @@
+[Unit]
+Description=Strategy A signal schedule: 1 min after each 30m RTH bar (America/New_York)
+
+[Timer]
+# Coarse weekday grid; rth-bar-gate.py drops 16:31, holidays, post-early-close slots and unknown years.
+OnCalendar=Mon..Fri *-*-* 10..16:01,31:00 America/New_York
+AccuracySec=5s
+RandomizedDelaySec=0
+Persistent=false
+Unit=trading-desk-signal.service
+
+[Install]
+WantedBy=timers.target

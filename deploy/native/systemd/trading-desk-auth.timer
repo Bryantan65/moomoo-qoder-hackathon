@@ -1,0 +1,11 @@
+[Unit]
+Description=moomoo CLI keepalive every 20 min, around the clock (2 h access tokens; refresh-token lifetime unknown)
+
+[Timer]
+OnCalendar=*-*-* *:05/20:00
+AccuracySec=30s
+Persistent=false
+Unit=trading-desk-auth.service
+
+[Install]
+WantedBy=timers.target

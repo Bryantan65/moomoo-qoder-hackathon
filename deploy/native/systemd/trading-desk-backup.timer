@@ -1,0 +1,12 @@
+[Unit]
+Description=Trading desk backups (midday on weekdays, nightly after the extended session)
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 12:45:00 America/New_York
+OnCalendar=*-*-* 20:30:00 America/New_York
+Persistent=true
+AccuracySec=1min
+Unit=trading-desk-backup.service
+
+[Install]
+WantedBy=timers.target

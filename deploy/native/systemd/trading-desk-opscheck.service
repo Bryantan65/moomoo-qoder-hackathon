@@ -1,0 +1,39 @@
+[Unit]
+Description=Trading desk read-only health check (flags, auth, freshness, missed runs, backups, disk)
+OnFailure=trading-desk-alert@%N.service
+
+[Service]
+Type=oneshot
+User=trading-desk
+Group=trading-desk
+EnvironmentFile=-/etc/trading-desk/alert.env
+Environment=DESK_BASE_URL=http://127.0.0.1:8000
+Environment=DESK_DB_DIR=/var/lib/trading-desk
+Environment=DESK_BACKUP_DIR=/var/backups/trading-desk
+Environment=DESK_OPS_LOG=/var/log/trading-desk/opscheck.jsonl
+ExecStart=/usr/bin/python3 -I /opt/trading-desk/app/deploy/scripts/opscheck.py
+TimeoutStartSec=120
+Nice=10
+LogsDirectory=trading-desk
+LogsDirectoryMode=0750
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+UMask=0027
+SyslogIdentifier=trading-desk-opscheck

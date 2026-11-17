@@ -1,0 +1,12 @@
+[Unit]
+Description=Broker sync every 30 min, 09:20-16:50 ET on weekdays, plus 20:15 ET after the extended session
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 09..16:20,50:00 America/New_York
+OnCalendar=Mon..Fri *-*-* 20:15:00 America/New_York
+AccuracySec=30s
+Persistent=false
+Unit=trading-desk-broker-sync.service
+
+[Install]
+WantedBy=timers.target
