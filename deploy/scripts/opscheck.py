@@ -53,6 +53,31 @@ def parse_ts(value: str | None) -> datetime | None:
     return parsed
 
 
+def check_market_data(health: dict, now: datetime) -> bool:
+    """Record the data-freshness check and return whether the regular session is open.
+
+    Judge freshness by the newest 30m bar that is not stamped in the future. The generic
+    latest_bar can be a daily bar labelled at today's close, which would keep the check green
+    for hours after the intraday feed stopped.
+    """
+    session = health.get("session", {})
+    rth = bool(session.get("is_rth"))
+    latest_closed = parse_ts(health.get("latest_closed_30m"))
+    if rth and latest_closed is None:
+        record("market_data", False, "no closed 30m bar reported (latest_closed_30m) during RTH")
+    elif rth:
+        bar_close = latest_closed + timedelta(minutes=BAR_MINUTES)
+        stale = now > bar_close + STALE_AFTER
+        record(
+            "market_data",
+            not stale,
+            f"latest_closed_30m={latest_closed.isoformat()} closes={bar_close.isoformat()} now={now.isoformat()}",
+        )
+    else:
+        record("market_data", True, f"skipped (is_rth={rth})", severity="info")
+    return rth
+
+
 def main() -> int:
     now = datetime.now(timezone.utc)
 
@@ -81,21 +106,7 @@ def main() -> int:
     cli = health.get("moomoo_cli", {})
     record("moomoo_cli", bool(cli.get("logged_in")), f"logged_in={cli.get('logged_in')} error={cli.get('error')}")
 
-    session = health.get("session", {})
-    rth = bool(session.get("is_rth"))
-    latest_bar = parse_ts(health.get("latest_bar"))
-    if rth and latest_bar is None:
-        record("market_data", False, "no latest_bar reported during RTH")
-    elif rth:
-        bar_close = latest_bar + timedelta(minutes=BAR_MINUTES)
-        stale = now > bar_close + STALE_AFTER
-        record(
-            "market_data",
-            not stale,
-            f"latest_bar={latest_bar.isoformat()} closes={bar_close.isoformat()} now={now.isoformat()}",
-        )
-    else:
-        record("market_data", True, f"skipped (is_rth={rth})", severity="info")
+    rth = check_market_data(health, now)
 
     if rth:
         try:

@@ -297,6 +297,24 @@ def require_control_token(x_control_token: str | None = Header(default=None)) ->
         raise HTTPException(status_code=401, detail="Invalid or missing control token")
 
 
+def _latest_bar_clocks(conn: Any, now_ts: int) -> dict[str, dict[str, str | None]]:
+    """Newest bar per timeframe, plus the newest one that is not stamped in the future."""
+    out: dict[str, dict[str, str | None]] = {}
+    rows = conn.execute(
+        "SELECT timeframe, MAX(ts) AS latest, MAX(CASE WHEN ts <= ? THEN ts END) AS latest_closed "
+        "FROM bars GROUP BY timeframe",
+        (now_ts,),
+    ).fetchall()
+    for row in rows:
+        out[row["timeframe"]] = {
+            "latest": datetime.fromtimestamp(row["latest"], timezone.utc).isoformat() if row["latest"] else None,
+            "latest_closed": datetime.fromtimestamp(row["latest_closed"], timezone.utc).isoformat()
+            if row["latest_closed"]
+            else None,
+        }
+    return out
+
+
 @app.get("/api/health")
 def health() -> dict:
     try:
@@ -306,9 +324,11 @@ def health() -> dict:
         auth = {"token": {"status": "unavailable"}}
         cli_error = str(exc)[:500]
     coverage = [market_data.coverage(s, tf) for s in settings.universe for tf in ("1d", "30m")]
+    now_ts = int(datetime.now(timezone.utc).timestamp())
     with session() as conn:
         db_ok = conn.execute("SELECT 1").fetchone() is not None
         latest = conn.execute("SELECT MAX(ts) AS ts FROM bars").fetchone()["ts"]
+        latest_bars = _latest_bar_clocks(conn, now_ts)
     return {
         "status": "ok" if db_ok else "degraded",
         "db": db_ok,
@@ -327,6 +347,11 @@ def health() -> dict:
             "raw": auth,
         },
         "latest_bar": datetime.fromtimestamp(latest, timezone.utc).isoformat() if latest else None,
+        # A daily bar is stamped at the session close, so during RTH its timestamp is in the
+        # future. MAX(ts) over every timeframe therefore stays "fresh" after the 30m feed stops;
+        # opscheck must judge freshness per timeframe and ignore future-stamped bars.
+        "latest_bars": latest_bars,
+        "latest_closed_30m": (latest_bars.get("30m") or {}).get("latest_closed"),
         "coverage": coverage,
         "session": market_calendar.session_for().to_dict(),
     }
@@ -359,6 +384,19 @@ def config() -> dict:
     }
 
 
+def _account_reason(series: Any, last_sync: Any) -> str | None:
+    """Explain a missing equity value from the last sync instead of estimating one."""
+    if series:
+        return None
+    if last_sync is None:
+        return "No broker sync or account snapshot recorded yet; equity is unknown (no estimate)."
+    if last_sync["error"]:
+        return f"Broker funds unavailable from the last sync: {last_sync['error'][:300]} (no estimate)."
+    if last_sync["snapshot"] == "skipped":
+        return "The last broker sync skipped the funds snapshot; equity is unknown (no estimate)."
+    return "The last broker sync returned no account funds; equity is unknown (no estimate)."
+
+
 @app.get("/api/overview")
 def overview() -> dict:
     with session() as conn:
@@ -377,6 +415,10 @@ def overview() -> dict:
         open_risk = conn.execute(
             "SELECT COUNT(*) AS n FROM risk_events WHERE resolved=0 AND severity IN ('critical','high')"
         ).fetchone()["n"]
+        last_sync = conn.execute(
+            "SELECT ts, status, snapshot, error FROM broker_sync_runs WHERE account_id=? ORDER BY id DESC LIMIT 1",
+            (settings.account_id,),
+        ).fetchone()
     # Broker-verified observations win over the legacy funds snapshot: they are pulled read-only
     # from the same account and carry positions, so equity and P&L cannot drift from the broker.
     series = broker_rows or snapshots
@@ -385,6 +427,7 @@ def overview() -> dict:
     initial = 100_000.0
     total = latest["total_asset"] if latest and latest["total_asset"] is not None else None
     peak = max((s["total_asset"] for s in series if s["total_asset"] is not None), default=None)
+    account_reason = _account_reason(series, last_sync)
     return {
         "account": {
             "account_id": settings.account_id,
@@ -395,6 +438,7 @@ def overview() -> dict:
             "buying_power": latest["buying_power"] if latest else None,
             "as_of": latest["ts"] if latest else None,
             "source": source,
+            "reason": account_reason,
             "read_only": True,
         },
         "pnl": {

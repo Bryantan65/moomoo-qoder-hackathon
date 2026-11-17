@@ -121,6 +121,7 @@ export interface Overview {
     buying_power: number | null;
     as_of: string | null;
     source?: string | null;
+    reason?: string | null;
     read_only?: boolean;
   };
   pnl: { cumulative: number | null; cumulative_pct: number | null; drawdown: number | null; note: string };

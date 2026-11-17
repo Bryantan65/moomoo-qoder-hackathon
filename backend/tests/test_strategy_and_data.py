@@ -1,17 +1,20 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import numpy as np
 import pandas as pd
 import pytest
 
 from app import accounts, market_data, moomoo, strategy_noise_band as strat
 
 NY = ZoneInfo("America/New_York")
+# Bar timestamps are slot *end* times in ET: the 09:30 slot is labelled 10:00 and the
+# 15:30 slot is labelled 16:00, the regular session close.
 TODS = [
-    "09:30", "10:00", "10:30", "11:00", "11:30", "12:00", "12:30",
-    "13:00", "13:30", "14:00", "14:30", "15:00", "15:30",
+    "10:00", "10:30", "11:00", "11:30", "12:00", "12:30", "13:00",
+    "13:30", "14:00", "14:30", "15:00", "15:30", "16:00",
 ]
 
 
@@ -250,3 +253,131 @@ def test_snapshot_as_of_ignores_a_future_bar():
 
     naive = strat.latest_snapshot(frame, strat.Params(), "SPY")
     assert naive["ts"] == future["ts"].iloc[0], "without as_of the caller opts into raw cached bars"
+
+
+def _session_bars(day: date, tods: list[str], closes: list[float], open_: float = 100.0) -> pd.DataFrame:
+    rows = []
+    for tod, close in zip(tods, closes):
+        hour, minute = map(int, tod.split(":"))
+        ts = int(pd.Timestamp(day.year, day.month, day.day, hour, minute, tz=NY).timestamp())
+        rows.append(
+            {
+                "ts": ts,
+                "open": open_,
+                "high": max(open_, close) + 0.01,
+                "low": min(open_, close) - 0.01,
+                "close": close,
+                "volume": 1_000_000.0,
+                "turnover": 0.0,
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def test_in_progress_session_is_not_the_last_bar():
+    bars = pd.concat(
+        [synthetic_bars(), _session_bars(date(2026, 10, 1), TODS[:5], [100.0, 100.0, 100.0, 100.0, 110.0])],
+        ignore_index=True,
+    )
+    as_of = datetime(2026, 10, 1, 12, 1, tzinfo=NY)
+    snap = strat.latest_snapshot(bars, strat.Params(), "SPY", as_of=as_of)
+
+    assert snap["ts"] == int(pd.Timestamp(2026, 10, 1, 12, 0, tz=NY).timestamp())
+    assert snap["tod"] == "12:00"
+    assert snap["location"] == "above_band"
+    assert snap["implied_signal"] == "long", "an in-progress bar outside the band must not be forced flat"
+    assert snap["is_last_bar"] is False
+
+
+def test_only_the_calendar_close_bar_is_last_including_early_closes():
+    bars = synthetic_bars()
+    frame = strat.build_features(bars, strat.Params())
+    newest = frame[frame["session"] == frame["session"].max()]
+    assert list(newest.loc[newest["is_last_bar"], "tod"]) == ["16:00"]
+
+    early = pd.concat(
+        [
+            bars,
+            _session_bars(date(2026, 11, 25), TODS, [100.0] * len(TODS)),
+            _session_bars(date(2026, 11, 27), TODS[:7], [100.0] * 7),
+        ],
+        ignore_index=True,
+    )
+    features = strat.build_features(early, strat.Params())
+    thanksgiving_eve = features[features["session"] == date(2026, 11, 25)]
+    assert list(thanksgiving_eve.loc[thanksgiving_eve["is_last_bar"], "tod"]) == ["16:00"]
+    early_close = features[features["session"] == date(2026, 11, 27)]
+    assert list(early_close.loc[early_close["is_last_bar"], "tod"]) == ["13:00"]
+    assert early_close["is_last_bar"].sum() == 1
+
+
+def test_complete_sessions_keep_the_old_bar_count_labelling():
+    bars = synthetic_bars()
+    frame = strat.build_features(bars, strat.Params())
+    newest_per_session = frame["ts"] == frame.groupby("session")["ts"].transform("max")
+    pd.testing.assert_series_equal(frame["is_last_bar"], newest_per_session, check_names=False)
+
+    result = strat.run_backtest(bars, strat.Params())
+    last_bar = pd.to_datetime(result["diagnostics"]["last_bar"], unit="s", utc=True).tz_convert(NY)
+    assert last_bar.strftime("%H:%M") == "16:00"
+
+
+def test_features_for_a_bar_do_not_change_when_later_bars_exist():
+    bars = synthetic_bars()
+    full = strat.build_features(bars, strat.Params())
+    sessions = sorted(full["session"].unique())
+    cutoff = full[(full["session"] == sessions[16]) & (full["tod"] == "12:00")].iloc[0]
+    assert pd.notna(cutoff["session_vol"])
+
+    truncated = strat.build_features(bars[bars["ts"] <= cutoff["ts"]], strat.Params())
+    row = truncated[truncated["ts"] == cutoff["ts"]].iloc[0]
+
+    for column in ("session", "tod", "close"):
+        assert row[column] == cutoff[column]
+    for column in ("session_open", "prev_session_close", "sigma", "band_upper", "band_lower", "vwap", "session_vol"):
+        same = (pd.isna(row[column]) and pd.isna(cutoff[column])) or np.isclose(row[column], cutoff[column])
+        assert same, f"{column} changed when later bars were hidden"
+    assert bool(row["is_last_bar"]) is bool(cutoff["is_last_bar"]) is False
+
+
+def _daily_bars(days: list[date], closes: list[float]) -> pd.DataFrame:
+    rows = []
+    for day, close in zip(days, closes):
+        ts = int(pd.Timestamp(day.year, day.month, day.day, 16, 0, tz=NY).timestamp())
+        rows.append({"ts": ts, "open": close, "high": close, "low": close, "close": close, "volume": 1_000_000.0, "turnover": 0.0})
+    return pd.DataFrame(rows)
+
+
+def test_strategy_a_never_reads_the_in_progress_daily_bar(monkeypatch):
+    from app import backtests
+
+    day = date(2026, 10, 1)
+    bars30 = pd.concat([synthetic_bars(), _session_bars(day, TODS[:5], [100.0] * 5)], ignore_index=True)
+    prior_days = _weekdays(date(2026, 9, 1), 20)
+    completed_daily = _daily_bars(prior_days, [100.0 + idx for idx in range(len(prior_days))])
+    # The importer stores today's 1d bar stamped at the 16:00 close, a future timestamp while RTH runs.
+    today_close_ts = int(pd.Timestamp(day.year, day.month, day.day, 16, 0, tz=NY).timestamp())
+    with_partial = pd.concat([completed_daily, _daily_bars([day], [999.0])], ignore_index=True)
+    assert today_close_ts > int(bars30["ts"].max())
+
+    window = backtests._daily_window(with_partial, int(bars30["ts"].min()), int(bars30["ts"].max()))
+    assert today_close_ts not in set(window["ts"]), "a future-stamped daily bar must fall outside the backtest window"
+
+    feeds = {"daily": completed_daily}
+    monkeypatch.setattr(
+        backtests.market_data,
+        "load_bars",
+        lambda symbol, timeframe: bars30.copy() if timeframe == "30m" else feeds["daily"].copy(),
+    )
+    monkeypatch.setattr(backtests, "_persist", lambda *args, **kwargs: None)
+
+    clean = backtests.run_single("SPY", strat.Params())
+    feeds["daily"] = with_partial
+    poisoned = backtests.run_single("SPY", strat.Params())
+
+    benchmark_keys = {"buy_hold", "benchmarks", "excess_vs_buy_hold", "excess_vs_matched_risk"}
+    assert {k: v for k, v in poisoned["metrics"].items() if k not in benchmark_keys} == {
+        k: v for k, v in clean["metrics"].items() if k not in benchmark_keys
+    }
+    assert poisoned["metrics"]["buy_hold"]["total_return"] == clean["metrics"]["buy_hold"]["total_return"]
+    assert poisoned["diagnostics"]["bars_used"] == clean["diagnostics"]["bars_used"]
