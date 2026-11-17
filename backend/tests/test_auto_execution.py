@@ -494,6 +494,12 @@ def test_flatten_watch_escalates_when_state_is_too_stale_to_confirm_flat(auto, m
     at = datetime(2026, 11, 27, 12, 53, tzinfo=NY)  # early-close day: 7 minutes before the 13:00 close
     _agent_state(at=at)
     _age_state(at, 900)
+    # A fill reported after that 15-minute-old snapshot: the snapshot can no longer vouch for being flat.
+    with session() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO system_state(key, value, updated_at) VALUES (?,?,?)",
+            (execution.LAST_FILL_REPORT_KEY, (at - timedelta(minutes=5)).astimezone(timezone.utc).isoformat(), at.isoformat()),
+        )
     out = flatten_watch.check(at, engine=_engine())
     assert out["critical"] is True and "cannot confirm flat" in out["reason"]
 
@@ -559,3 +565,34 @@ def test_snapshot_taken_before_a_reported_fill_is_unusable_until_the_next_post(a
         conn.execute("UPDATE system_state SET value=? WHERE key=?", ((at + timedelta(minutes=1)).astimezone(timezone.utc).isoformat(), execution.LAST_FILL_REPORT_KEY))
     assert engine.broker.state_age_seconds(later) is not None
     assert engine.flatten_eod(now=later)["results"] == []
+
+
+def test_flatten_watch_accepts_an_old_flat_snapshot_when_nothing_changed_since(auto, monkeypatch) -> None:
+    """2026-11-17 16:00 ET false alarm: the last agent run (15:52) showed flat, no run follows the close, and the
+    watchdog escalated "cannot confirm flat". Flat with no ticket or fill since is confirmed flat."""
+    from app import flatten_watch
+
+    monkeypatch.setattr(flatten_watch, "settings", execution.settings)
+    snap = datetime(2026, 11, 17, 15, 52, tzinfo=NY)
+    _agent_state(positions={}, at=snap)
+    after_close = datetime(2026, 11, 17, 16, 5, tzinfo=NY)
+    out = flatten_watch.check(after_close, engine=_engine())
+    assert out["critical"] is False and out["reason"].startswith("flat:")
+
+
+def test_flatten_watch_still_escalates_an_old_snapshot_with_positions_or_activity(auto, monkeypatch) -> None:
+    from app import flatten_watch
+
+    monkeypatch.setattr(flatten_watch, "settings", execution.settings)
+    snap = datetime(2026, 11, 17, 15, 52, tzinfo=NY)
+    after_close = datetime(2026, 11, 17, 16, 5, tzinfo=NY)
+    _agent_state(positions={"SPY": {"qty": -12, "avg_price": 100.0}}, at=snap)
+    assert flatten_watch.check(after_close, engine=_engine())["critical"] is True  # still short
+
+    before_window = datetime(2026, 11, 17, 15, 30, tzinfo=NY)
+    _agent_state(positions={}, at=before_window)
+    _bar("QQQ", 100.0, before_window)
+    out = _engine().submit(_intent("QQQ", qty=5, key="late-open"), now=before_window)
+    assert out["status"] == "approved_pending_dispatch"  # an open ticket: positions may have changed
+    _agent_state(positions={}, at=snap)
+    assert flatten_watch.check(after_close, engine=_engine())["critical"] is True
