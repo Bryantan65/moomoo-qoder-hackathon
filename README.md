@@ -114,6 +114,10 @@ curl -X POST http://127.0.0.1:8000/api/data/import
 
 `POST /api/risk/check-order` evaluates an intent and logs the decision; it never sends an order.
 
+`POST /api/execution/agent-state` and `POST /api/execution/report` are the agent trust boundary. Both require the
+`X-Agent-Token` header matching the server-side `EXECUTION_AGENT_TOKEN`; when no token is configured they return 503
+(fail closed). Report `filled_qty` is cumulative per ticket: repeated reports never add shares twice.
+
 ## Open decisions
 
 - Exact three-ticker requirement is unresolved with organizers; SPY/QQQ/IWM are tested independently, not assumed.

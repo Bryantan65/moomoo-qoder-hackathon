@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import json
+import secrets
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from . import accounts, backtests, enhanced_momentum, execution, market_data, moomoo, news_hunter, risk, strategy_noise_band as strat, watchdog
 from .config import settings
@@ -188,21 +189,51 @@ class ExecutionIntentRequest(BaseModel):
     limit_price: float | None = None
 
 
+FINITE = Annotated[float, Field(allow_inf_nan=False)]
+
+
+class AgentAccount(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    ok: bool = True
+    account_id: str = Field(min_length=1, max_length=32)
+    market: int
+    account_type: int
+    title: str = Field(min_length=1, max_length=120)
+    permissions: str = Field(min_length=1, max_length=32)
+
+
+class AgentCash(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    ok: bool = True
+    cash: FINITE
+    total_asset: FINITE
+    buying_power: FINITE | None = None
+
+
+class AgentPosition(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    qty: FINITE
+    avg_price: FINITE = Field(gt=0)
+
+
 class AgentStateRequest(BaseModel):
-    account: dict[str, Any]
-    cash: dict[str, Any] | None = None
-    positions: dict[str, Any] | None = None
-    short_capacity: dict[str, Any] | None = None
+    account: AgentAccount
+    cash: AgentCash | None = None
+    positions: dict[str, AgentPosition] | None = None
+    short_capacity: dict[str, FINITE] | None = None
 
 
 class TicketReportRequest(BaseModel):
-    idempotency: str
-    status: str
-    broker_order_id: str | None = None
-    broker_status: str | None = None
-    filled_qty: float = 0.0
-    avg_price: float | None = None
-    error: str | None = None
+    idempotency: str = Field(min_length=1, max_length=128)
+    status: str = Field(min_length=1, max_length=32)
+    broker_order_id: str | None = Field(default=None, max_length=128)
+    broker_status: str | None = Field(default=None, max_length=64)
+    filled_qty: FINITE = Field(default=0.0, ge=0)
+    avg_price: FINITE | None = Field(default=None, gt=0)
+    error: str | None = Field(default=None, max_length=1000)
 
 
 def _engine_intent(request: ExecutionIntentRequest) -> execution.Intent:
@@ -714,25 +745,46 @@ def execution_heartbeat() -> dict:
     return execution.scheduler_health()
 
 
-@app.post("/api/execution/agent-state")
+def require_agent_token(x_agent_token: str | None = Header(default=None)) -> None:
+    """Agent-reported facts are a trust boundary: a shared secret must be configured and presented."""
+    expected = settings.agent_token
+    if not expected:
+        raise HTTPException(status_code=503, detail="Agent reporting is disabled: set EXECUTION_AGENT_TOKEN on the server")
+    if not x_agent_token or not secrets.compare_digest(x_agent_token, expected):
+        raise HTTPException(status_code=401, detail="Invalid or missing agent token")
+
+
+@app.post("/api/execution/agent-state", dependencies=[Depends(require_agent_token)])
 def execution_agent_state(request: AgentStateRequest) -> dict:
-    reported_id = str(request.account.get("account_id") or "")
-    if reported_id and reported_id != settings.account_id:
-        raise HTTPException(status_code=409, detail=f"agent reported account {reported_id}; configured account is {settings.account_id}")
+    account = request.account.model_dump()
+    if account["account_id"] != settings.account_id:
+        raise HTTPException(
+            status_code=409,
+            detail=f"agent reported account {account['account_id']}; configured account is {settings.account_id}",
+        )
+    if account["market"] != settings.market_id:
+        raise HTTPException(
+            status_code=422,
+            detail=f"agent reported market {account['market']}; configured market is {settings.market_id}",
+        )
     return execution.record_agent_state(
-        account=request.account,
-        cash=request.cash,
-        positions=request.positions,
+        account=account,
+        cash=request.cash.model_dump() if request.cash else None,
+        positions={symbol: row.model_dump() for symbol, row in request.positions.items()}
+        if request.positions is not None
+        else None,
         short_capacity=request.short_capacity,
     )
 
 
-@app.post("/api/execution/report")
+@app.post("/api/execution/report", dependencies=[Depends(require_agent_token)])
 def execution_report(request: TicketReportRequest) -> dict:
     try:
         order = execution.record_report(request.idempotency, request.model_dump())
     except KeyError:
         raise HTTPException(status_code=404, detail="unknown ticket id") from None
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
     return {"order": order}
 
 

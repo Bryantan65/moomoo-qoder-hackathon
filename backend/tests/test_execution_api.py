@@ -1,32 +1,38 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 from fastapi.testclient import TestClient
 
 from app import execution
+from app import main as main_module
 from app.db import init_db, session
 from app.main import app
 
+TOKEN = "test-agent-token"
+
 
 @pytest.fixture()
-def client():
+def client(monkeypatch):
     init_db()
     with session() as conn:
         for table in ("paper_orders", "execution_fills", "execution_positions", "reconciliation_runs", "decisions", "risk_events", "system_state"):
             conn.execute(f"DELETE FROM {table}")
-    with TestClient(app) as c:
+    monkeypatch.setattr(main_module, "settings", replace(main_module.settings, agent_token=TOKEN))
+    with TestClient(app, headers={"X-Agent-Token": TOKEN}) as c:
         yield c
     with session() as conn:
         for table in ("paper_orders", "execution_fills", "execution_positions", "reconciliation_runs", "decisions", "risk_events", "system_state"):
             conn.execute(f"DELETE FROM {table}")
 
 
-def _agent_state(client: TestClient, **overrides) -> dict:
-    payload = {
+def _account_payload(account_id: str = "5829922", market: int = 100) -> dict:
+    return {
         "account": {
             "ok": True,
-            "account_id": "5829922",
-            "market": 100,
+            "account_id": account_id,
+            "market": market,
             "account_type": 2,
             "title": execution.COMPETITION_TITLE,
             "permissions": "trade",
@@ -35,6 +41,10 @@ def _agent_state(client: TestClient, **overrides) -> dict:
         "positions": {},
         "short_capacity": {"SPY": 225.0},
     }
+
+
+def _agent_state(client: TestClient, **overrides) -> dict:
+    payload = _account_payload()
     payload.update(overrides)
     return client.post("/api/execution/agent-state", json=payload).json()
 
@@ -52,17 +62,49 @@ def test_execution_status_is_fail_closed_without_agent_state(client):
 
 
 def test_agent_state_rejects_other_accounts(client):
-    response = client.post(
-        "/api/execution/agent-state",
-        json={"account": {"ok": True, "account_id": "5825020", "market": 100, "account_type": 1}},
-    )
+    legacy = _account_payload("5825020")
+    legacy["account"]["account_type"] = 1
+    legacy["account"]["title"] = "Standard Paper Trading Account"
+    response = client.post("/api/execution/agent-state", json=legacy)
     assert response.status_code == 409
 
-    response = client.post(
-        "/api/execution/agent-state",
-        json={"account": {"ok": True, "account_id": "5825020", "market": 100}, "cash": {"ok": True, "total_asset": 1_000_000}},
-    )
+    response = client.post("/api/execution/agent-state", json={"account": legacy["account"]})
     assert response.status_code == 409
+
+
+def test_agent_endpoints_require_the_configured_token(client):
+    raw = TestClient(app)
+    payload = _account_payload()
+    assert raw.post("/api/execution/agent-state", json=payload).status_code == 401
+    assert raw.post("/api/execution/agent-state", json=payload, headers={"X-Agent-Token": "wrong"}).status_code == 401
+    assert raw.post("/api/execution/report", json={"idempotency": "x", "status": "filled"}).status_code == 401
+    assert raw.post("/api/execution/report", json={"idempotency": "x", "status": "filled"}, headers={"X-Agent-Token": "wrong"}).status_code == 401
+
+
+def test_agent_endpoints_fail_closed_when_token_not_configured(client, monkeypatch):
+    monkeypatch.setattr(main_module, "settings", replace(main_module.settings, agent_token=""))
+    raw = TestClient(app)
+    response = raw.post("/api/execution/agent-state", json=_account_payload(), headers={"X-Agent-Token": "anything"})
+    assert response.status_code == 503
+    response = raw.post("/api/execution/report", json={"idempotency": "x", "status": "filled"}, headers={"X-Agent-Token": "anything"})
+    assert response.status_code == 503
+
+
+def test_agent_state_rejects_forged_identity_and_malformed_positions(client):
+    assert client.post("/api/execution/agent-state", json=_account_payload(market=101)).status_code == 422
+
+    empty_id = _account_payload("")
+    assert client.post("/api/execution/agent-state", json=empty_id).status_code == 422
+
+    bad_position = _account_payload()
+    bad_position["positions"] = {"SPY": {"qty": "many", "avg_price": 100.0}}
+    assert client.post("/api/execution/agent-state", json=bad_position).status_code == 422
+
+    missing_cash = _account_payload()
+    missing_cash["cash"] = {"ok": True}
+    assert client.post("/api/execution/agent-state", json=missing_cash).status_code == 422
+
+    assert client.get("/api/execution").json()["preflight"]["passed"] is False
 
 
 def test_verified_agent_state_turns_preflight_green(client):
@@ -132,3 +174,39 @@ def test_journal_exposes_paper_orders_separately(client):
     assert body["paper_orders"] == []
     assert body["backtest_trades"] is not None
     assert "paper" in body["note"].lower()
+
+
+def test_duplicate_report_through_api_does_not_double_count(client):
+    _agent_state(client)
+    client.post(
+        "/api/execution/submit",
+        json={"symbol": "QQQ", "side": "buy", "qty": 2, "price": 500.0, "idempotency": "api-report-dup"},
+    )
+    report = {
+        "idempotency": "api-report-dup",
+        "status": "filled",
+        "broker_order_id": "SIM-777",
+        "filled_qty": 2,
+        "avg_price": 500.0,
+    }
+    assert client.post("/api/execution/report", json=report).status_code == 200
+    assert client.post("/api/execution/report", json=report).status_code == 200
+
+    body = client.get("/api/execution").json()
+    qqq = [row for row in body["positions"] if row["symbol"] == "QQQ"]
+    assert len(qqq) == 1
+    assert qqq[0]["qty"] == pytest.approx(2)
+    assert len([fill for fill in body["fills"] if fill["idempotency"] == "api-report-dup"]) == 1
+
+
+def test_report_endpoint_rejects_invalid_status_and_overfill(client):
+    _agent_state(client)
+    client.post(
+        "/api/execution/submit",
+        json={"symbol": "QQQ", "side": "buy", "qty": 2, "price": 500.0, "idempotency": "api-report-bad"},
+    )
+    bad_status = {"idempotency": "api-report-bad", "status": "FILLED_ALL", "filled_qty": 1, "avg_price": 500.0}
+    assert client.post("/api/execution/report", json=bad_status).status_code == 422
+    overfill = {"idempotency": "api-report-bad", "status": "filled", "filled_qty": 3, "avg_price": 500.0}
+    assert client.post("/api/execution/report", json=overfill).status_code == 422
+    assert [row for row in client.get("/api/execution").json()["positions"] if row["symbol"] == "QQQ"] == []

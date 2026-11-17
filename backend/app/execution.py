@@ -30,6 +30,7 @@ EXECUTION_LIMITS = {
 }
 
 OPEN_STATUSES = ("pending", "submitted", "partially_filled", "approved_pending_dispatch", "unknown")
+REPORT_STATUSES = {"filled", "partially_filled", "submitted", "rejected", "failed", "unknown"}
 _LOCK = threading.RLock()
 _SYMBOL_LOCKS: dict[str, threading.Lock] = defaultdict(threading.Lock)
 
@@ -861,29 +862,48 @@ def execution_status() -> dict:
 
 
 def record_report(idempotency: str, report: dict) -> dict:
-    """The execution agent reports the MCP result for a dispatch ticket."""
+    """The execution agent reports the MCP result for a dispatch ticket.
+
+    `filled_qty` is the cumulative fill for the ticket, so only the delta since the last accepted
+    report moves the ledger. Repeats and out-of-order reports are no-ops, never extra shares.
+    """
     engine = get_engine()
-    order = engine._load_order(idempotency)
-    if not order:
-        raise KeyError(idempotency)
-    status = str(report.get("status") or "unknown")
-    engine._update_order(
-        idempotency,
-        status=status,
-        broker_order_id=report.get("broker_order_id"),
-        broker_status=report.get("broker_status") or status,
-        filled_qty=float(report.get("filled_qty") or 0.0),
-        avg_fill_price=report.get("avg_price"),
-        error=report.get("error"),
-        submitted_at=_iso_now(),
-        response_json=report,
-    )
-    filled = float(report.get("filled_qty") or 0.0)
-    if filled:
-        signed = filled if order["side"] == "buy" else -filled
-        _apply_fill(settings.account_id, order["symbol"], signed, float(report.get("avg_price") or order.get("limit_price") or 0.0))
-        _record_fill(idempotency, report.get("broker_order_id"), {"qty": filled, "price": report.get("avg_price"), "ts": _iso_now()})
-    return engine._load_order(idempotency) or {}
+    with _LOCK:
+        order = engine._load_order(idempotency)
+        if not order:
+            raise KeyError(idempotency)
+        status = str(report.get("status") or "unknown").strip().lower()
+        if status not in REPORT_STATUSES:
+            raise ValueError(f"unsupported report status {status!r}")
+        previous = float(order.get("filled_qty") or 0.0)
+        reported = float(report.get("filled_qty") or 0.0)
+        if not math.isfinite(reported) or reported < 0:
+            raise ValueError("filled_qty must be a finite, non-negative number")
+        order_qty = float(order.get("qty") or 0.0)
+        if reported > order_qty + 1e-9:
+            raise ValueError(f"reported filled_qty {reported:g} exceeds ticket qty {order_qty:g}")
+        delta = reported - previous
+        if delta > 1e-9:
+            price = float(report.get("avg_price") or order.get("avg_fill_price") or order.get("limit_price") or 0.0)
+            if price <= 0:
+                raise ValueError("avg_price is required for a fill report")
+            signed = delta if order["side"] == "buy" else -delta
+            _apply_fill(str(order.get("account_id") or settings.account_id), order["symbol"], signed, price)
+            _record_fill(idempotency, report.get("broker_order_id"), {"qty": delta, "price": price, "ts": _iso_now()})
+        elif delta < -1e-9 and status in {"filled", "partially_filled"}:
+            status = str(order.get("status") or status)  # a stale partial report must not downgrade a fill
+        engine._update_order(
+            idempotency,
+            status=status,
+            broker_order_id=report.get("broker_order_id") or order.get("broker_order_id"),
+            broker_status=report.get("broker_status") or status,
+            filled_qty=max(previous, reported),
+            avg_fill_price=report.get("avg_price") or order.get("avg_fill_price"),
+            error=report.get("error"),
+            submitted_at=_iso_now(),
+            response_json=report,
+        )
+        return engine._load_order(idempotency) or {}
 
 
 def record_agent_state(*, account: dict, cash: dict | None = None, positions: dict | None = None, short_capacity: dict | None = None) -> dict:

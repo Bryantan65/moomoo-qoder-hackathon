@@ -158,7 +158,7 @@ def evaluate(order: OrderIntent | None, portfolio: Portfolio, market: MarketCont
     else:
         check("execution_gate", True, "Execution gate open", "critical")
 
-    gross = sum(abs(p["qty"] * p["price"]) for p in portfolio.positions.values()) / equity if equity > 0 else float("inf")
+    gross_mv = sum(abs(p["qty"] * p["price"]) for p in portfolio.positions.values())
 
     if order:
         check("order_qty_positive", order.qty > 0, f"qty={order.qty}", "critical")
@@ -185,11 +185,13 @@ def evaluate(order: OrderIntent | None, portfolio: Portfolio, market: MarketCont
         )
 
         existing = portfolio.positions.get(order.symbol, {"qty": 0.0, "price": order.price})
+        held_mv = abs(float(existing["qty"]) * float(existing.get("price") or order.price))
         signed_add = order.qty if order.side == "buy" else -order.qty
         new_qty = existing["qty"] + signed_add
         new_mv = new_qty * order.price
         symbol_weight = _weight(new_mv, equity)
-        gross += _weight(new_mv, equity)
+        # The projected position replaces the symbol's current exposure; adding it would double count.
+        gross_mv = gross_mv - held_mv + abs(new_mv)
         check(
             "symbol_weight",
             symbol_weight < LIMITS["max_symbol_weight"],
@@ -206,6 +208,7 @@ def evaluate(order: OrderIntent | None, portfolio: Portfolio, market: MarketCont
             "critical",
         )
 
+    gross = gross_mv / equity if equity > 0 else float("inf")
     check(
         "gross_exposure",
         gross <= LIMITS["max_gross_exposure"] + 1e-9,

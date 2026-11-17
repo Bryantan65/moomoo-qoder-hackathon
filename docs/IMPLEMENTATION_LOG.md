@@ -357,3 +357,29 @@ Full suite: **71 passed**; `npx tsc -b` clean.
    only); it was not contacted during this task.
 3. Cloud cron minimum is 60 minutes; the 30-minute cadence and the 15:55 ET flatten need the local Qoder cron or a deployment
    with minute-level scheduling.
+
+## Session 6 — External review fixes: exposure, report idempotency, agent auth (2026-11-17)
+
+Independent review findings (ChatGPT, private repo) — all three confirmed and fixed.
+
+1. **Gross exposure double count** (`risk.py`). The order branch added the projected *total* symbol value to a gross
+   figure that already included the existing position, so every add-on was counted twice (95% held + a 1% add-on read as
+   131%). The projected value now *replaces* the symbol's current exposure. Caps are unchanged. Two regression tests pin
+   96% (allowed) and 101% (denied).
+2. **`record_report()` double counting** (`execution.py`). Reports carry the cumulative `filled_qty` for a ticket, but the
+   code applied the full value on every call. Now only the delta since the last accepted report moves the ledger, under
+   the engine lock. Repeats are no-ops, stale partials cannot downgrade a fill, and overfills (`> ticket qty`), negative or
+   non-finite quantities, missing prices and unknown statuses raise `ValueError` (HTTP 422).
+3. **Unauthenticated trust boundary** (`main.py`). `/api/execution/agent-state` and `/api/execution/report` accepted any
+   caller, so any client could forge account facts (turning preflight green) or inject fills. Both now require
+   `X-Agent-Token` matching the server-side `EXECUTION_AGENT_TOKEN` (`secrets.compare_digest`); with no token configured
+   they return 503 (fail closed). Payloads are validated with Pydantic: account id and market must match the configured
+   paper account, cash/positions/short capacity must be finite numbers, and report status is allowlisted.
+   Residual, documented: `/api/execution/heartbeat` remains unauthenticated; it only marks scheduler liveness and cannot
+   create fills or account facts. Paper delivery stays hard-disabled; no order was sent.
+
+### Tests — 80 passed
+
++2 `test_risk.py` (gross exposure regression), +2 `test_execution.py` (cumulative report delta, overfill/status rejection),
++5 `test_execution_api.py` (token required, fail-closed without token, forged identity/positions rejected, duplicate report
+no double count, invalid status/overfill rejected). Full suite **80 passed**; `npx tsc -b` clean.

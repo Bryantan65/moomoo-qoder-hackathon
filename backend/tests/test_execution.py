@@ -362,3 +362,56 @@ def test_ticket_broker_reports_missing_agent_state_instead_of_guessing() -> None
         short_capacity={"SPY": 225.0},
     )
     assert engine.preflight()["passed"] is True
+
+
+def _fills_count() -> int:
+    with session() as conn:
+        return conn.execute("SELECT COUNT(*) FROM execution_fills").fetchone()[0]
+
+
+def _recorded_ticket(engine: ExecutionEngine, **overrides) -> Intent:
+    intent = _intent(**overrides)
+    out = engine.submit(intent, now=NOW, allow_delivery=False)
+    assert out["status"] == "blocked_disabled"
+    return intent
+
+
+def test_repeated_and_cumulative_fill_reports_apply_only_the_delta() -> None:
+    _seed_bar("SPY", NOW, 100.0)
+    _, engine = _engine()
+    ticket = _recorded_ticket(engine).idempotency
+
+    execution.record_report(ticket, {"status": "partially_filled", "broker_order_id": "SIM-1", "filled_qty": 4, "avg_price": 100.0})
+    assert execution._ledger_positions(engine.account_id)["SPY"]["qty"] == pytest.approx(4)
+
+    execution.record_report(ticket, {"status": "partially_filled", "broker_order_id": "SIM-1", "filled_qty": 4, "avg_price": 100.0})
+    assert execution._ledger_positions(engine.account_id)["SPY"]["qty"] == pytest.approx(4)
+
+    execution.record_report(ticket, {"status": "filled", "broker_order_id": "SIM-1", "filled_qty": 10, "avg_price": 100.0})
+    assert execution._ledger_positions(engine.account_id)["SPY"]["qty"] == pytest.approx(10)
+    execution.record_report(ticket, {"status": "filled", "broker_order_id": "SIM-1", "filled_qty": 10, "avg_price": 100.0})
+    assert execution._ledger_positions(engine.account_id)["SPY"]["qty"] == pytest.approx(10)
+    assert _fills_count() == 2  # 4 + 6, not 4 + 4 + 10 + 10
+
+    execution.record_report(ticket, {"status": "partially_filled", "broker_order_id": "SIM-1", "filled_qty": 6, "avg_price": 100.0})
+    assert execution._ledger_positions(engine.account_id)["SPY"]["qty"] == pytest.approx(10)
+    order = _order_row(ticket)
+    assert order["status"] == "filled"  # a stale partial report cannot downgrade a fill
+    assert order["filled_qty"] == pytest.approx(10)
+
+
+def test_report_cannot_fill_more_than_the_ticket() -> None:
+    _seed_bar("SPY", NOW, 100.0)
+    _, engine = _engine()
+    ticket = _recorded_ticket(engine).idempotency
+
+    with pytest.raises(ValueError):
+        execution.record_report(ticket, {"status": "filled", "filled_qty": 11, "avg_price": 100.0})
+    with pytest.raises(ValueError):
+        execution.record_report(ticket, {"status": "FILLED_ALL", "filled_qty": 1, "avg_price": 100.0})
+    with pytest.raises(ValueError):
+        execution.record_report(ticket, {"status": "filled", "filled_qty": 1, "avg_price": 0})
+
+    assert execution._ledger_positions(engine.account_id) == {}
+    assert _fills_count() == 0
+    assert _order_row(ticket)["filled_qty"] == pytest.approx(0)
