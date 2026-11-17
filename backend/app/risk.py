@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from datetime import datetime, time as dtime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from . import market_calendar
 from .config import settings
 from .db import session
 
@@ -54,6 +55,8 @@ class MarketContext:
     kill_switch: bool = False
     open_idempotency_keys: set[str] = field(default_factory=set)
     orders_today: int | None = None  # None is treated as unknown and fails closed
+    session: dict | None = None      # market_calendar.Session.to_dict(); None falls back to is_market_open
+    extended_hours: bool = False     # only a strategy that declares extended-hours trading may enter
 
 
 def get_state(key: str) -> str | None:
@@ -114,7 +117,22 @@ def evaluate(order: OrderIntent | None, portfolio: Portfolio, market: MarketCont
         "Kill switch is off" if not kill else ("exposure-reducing exit allowed" if reduces_exposure else "Kill switch must be off"),
         "critical",
     )
-    check("market_open", market.is_market_open is not False, f"US market open={market.is_market_open}", "high")
+    session_info = market.session or {}
+    phase = session_info.get("phase")
+    if market.session is not None:
+        accepting = bool(session_info.get("accepting_orders"))
+        detail = (
+            f"session={phase} date={session_info.get('date')}"
+            + (f" holiday={session_info['holiday']}" if session_info.get("holiday") else "")
+            + (" early_close" if session_info.get("early_close") else "")
+        )
+        if not session_info.get("calendar_known", True):
+            accepting = False
+            detail += " (year not in the verified exchange calendar)"
+    else:
+        accepting = market.is_market_open is not False
+        detail = f"US market open={market.is_market_open}"
+    check("market_open", accepting, detail, "high")
 
     if market.data_age_seconds is None:
         check("data_freshness", False, "No market data timestamp available", "critical")
@@ -176,6 +194,14 @@ def evaluate(order: OrderIntent | None, portfolio: Portfolio, market: MarketCont
             f"mode={order.mode}; live routing requires explicit approval",
             "critical",
         )
+        if market.session is not None:
+            extended_entry = phase in {"premarket", "after_hours"} and not reduces_exposure
+            check(
+                "extended_hours_entry",
+                not extended_entry or market.extended_hours,
+                f"session={phase}; new exposure outside regular hours requires a strategy that trades extended hours",
+                "critical",
+            )
         check(
             "order_rate_limit",
             market.orders_today is not None and market.orders_today < LIMITS["max_orders_per_day"],
@@ -218,13 +244,19 @@ def evaluate(order: OrderIntent | None, portfolio: Portfolio, market: MarketCont
     check("leverage", gross <= LIMITS["max_leverage"] + 1e-9, f"implied leverage {gross:.2f}x", "critical")
 
     if market.now is not None:
-        hhmm = now.strftime("%H:%M")
-        in_eod = hhmm >= LIMITS["eod_liquidation_time"] and now.weekday() < 5
+        if market.session is not None:
+            cutoff = datetime.fromisoformat(session_info["entry_cutoff"])
+            extended_close = datetime.fromisoformat(session_info["extended_close"])
+            in_eod = cutoff <= now < extended_close
+            window = f"{session_info['entry_cutoff'][11:16]}-{session_info['extended_close'][11:16]} ET"
+        else:
+            in_eod = now.strftime("%H:%M") >= LIMITS["eod_liquidation_time"] and now.weekday() < 5
+            window = f"from {LIMITS['eod_liquidation_time']} ET"
         is_entry = order is not None and order.side == "buy" and not reduces_exposure
         check(
             "eod_window",
             not (in_eod and is_entry),
-            "No new entries inside the end-of-day liquidation window" if in_eod and is_entry else "outside EOD entry block",
+            f"No new entries {window} (forced flat at the regular close)" if in_eod and is_entry else "outside EOD entry block",
             "high",
         )
 
@@ -262,9 +294,10 @@ def eod_liquidation_due(now: datetime, has_positions: bool) -> bool:
         now = now.replace(tzinfo=NY)
     else:
         now = now.astimezone(NY)
-    if now.weekday() >= 5 or not has_positions:
+    session = market_calendar.session_for(now)
+    if not session.trading_day or not has_positions:
         return False
-    return now.time() >= dtime(15, 55) and now.time() < dtime(16, 10)
+    return session.entry_cutoff <= now < session.rth_close + timedelta(minutes=10)
 
 
 def evaluate_and_log(order: OrderIntent | None, portfolio: Portfolio, market: MarketContext) -> dict:

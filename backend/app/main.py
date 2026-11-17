@@ -10,7 +10,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import accounts, backtests, enhanced_momentum, execution, market_data, moomoo, news_hunter, risk, strategy_noise_band as strat, watchdog
+from . import accounts, backtests, enhanced_momentum, execution, market_calendar, market_data, moomoo, news_hunter, risk, strategy_noise_band as strat, watchdog
 from .config import settings
 from .db import init_db, session
 
@@ -284,6 +284,7 @@ def health() -> dict:
         },
         "latest_bar": datetime.fromtimestamp(latest, timezone.utc).isoformat() if latest else None,
         "coverage": coverage,
+        "session": market_calendar.session_for().to_dict(),
     }
 
 
@@ -309,6 +310,7 @@ def config() -> dict:
         },
         "universe": list(settings.universe),
         "risk_limits": risk.LIMITS,
+        "session": market_calendar.session_for().to_dict(),
     }
 
 

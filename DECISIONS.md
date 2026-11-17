@@ -1,0 +1,199 @@
+# Decisions
+
+Single source of truth for this repository. Every rule below is either **confirmed** (backed by a primary source or a
+verified system state) or an **assumption** (explicitly labelled, never silently promoted to a rule). When code, README
+and this file disagree, this file wins and the other document is corrected.
+
+Last reviewed: 2026-11-17.
+
+## 1. Account and authorization
+
+| Item | Value | Status | Evidence |
+| --- | --- | --- | --- |
+| Competition paper account | `5829922` (US, market 100, type 2, US$100,000) | Confirmed | `config/trading.json`; structural checks in `backend/app/accounts.py` |
+| Legacy paper account | `5825020` (US$1,000,000) — never used | Confirmed policy | `AGENTS.md`; `execution.FORBIDDEN_ACCOUNT_IDS`; preflight rule `not_legacy_practice` |
+| Real-money account | Never referenced | Confirmed policy | `AGENTS.md` rule 1–2; MCP connector is the user's real margin account and is never used for trading |
+| Account id configurable | Yes (`MOOMOO_ACCOUNT_ID` / config) | Confirmed | `backend/app/config.py` |
+| Order submission | Disabled (`allow_order_submission=false`, `execution.mode=dry_run`, `delivery_enabled=false`) | Confirmed | `config/trading.json`; `/api/health` |
+| Routing component | Backend emits tickets only; `McpTicketBroker.submit()` always raises | Confirmed | `backend/app/execution.py` |
+| Agent-reported state | Requires `EXECUTION_AGENT_TOKEN`; 503 when unset | Confirmed | `backend/app/main.py::require_agent_token`; `test_execution_api.py` |
+| OAuth scopes | Market Data / Watchlists only | Confirmed restriction | Workshop deck rule; no scope expansion requested |
+
+**Standing user authorization (verbatim):** "You may implement and test the paper execution system with mocks. You may
+NOT submit paper orders, enable autonomous execution, request broader OAuth permissions, or execute any real-money
+trades without my separate approval."
+
+## 2. Trading hours and calendar
+
+Competition paper trading window: **4:00 a.m. – 8:00 p.m. ET**, Monday–Friday, exchange trading days.
+
+| Phase | Window (ET) | Market orders | Limit orders | New exposure |
+| --- | --- | --- | --- | --- |
+| Premarket | 04:00–09:30 | Denied | Allowed | Denied by default (Strategy A: never) |
+| Regular | 09:30–16:00 | Allowed | Allowed | Allowed until 5 minutes before the close |
+| After-hours | 16:00–20:00 | Denied | Allowed | Denied |
+| Closed | 20:00–04:00 | Denied | Denied | Denied |
+| Weekend / holiday | all day | Denied | Denied | Denied |
+
+- Confirmed: NYSE Arca Equities early session is 4:00–9:30 a.m. and late session 4:00–8:00 p.m. ET; NYSE American,
+  NYSE National and NYSE Texas late sessions also end 8:00 p.m. ET — NYSE "Holidays & Trading Hours".
+- Confirmed: on early-close days the regular session ends 1:00 p.m. and the late session ends **5:00 p.m.** ET — same
+  page, footnotes for 2026-11-27 and 2026-12-24.
+- Confirmed: the enforcement lives in [`backend/app/market_calendar.py`](../backend/app/market_calendar.py) and is used by
+  `risk.evaluate`, `ExecutionEngine.evaluate`, the watchdog and the EOD flatten.
+- **Assumption:** that the moomoo paper account accepts orders across 4:00–20:00 ET with the same order-type rules as a
+  broker's extended-hours session. This comes from the competition brief, not from a moomoo paper API document read in
+  this repo. The 4:00 p.m. – 8:00 p.m. boundary is corroborated by NYSE; the 4:00 a.m. premarket opening for ETFs is
+  corroborated by NYSE Arca. Submit to the organizers (question Q1).
+
+### 2026 NYSE closures (confirmed)
+
+| Date | Holiday |
+| --- | --- |
+| Thu 1 Jan | New Year's Day |
+| Mon 19 Jan | Martin Luther King, Jr. Day |
+| Mon 16 Feb | Washington's Birthday |
+| Fri 3 Apr | Good Friday |
+| Mon 25 May | Memorial Day |
+| Fri 19 Jun | Juneteenth National Independence Day |
+| Fri 3 Jul | Independence Day (observed) |
+| Mon 7 Sep | Labor Day |
+| Thu 26 Nov | Thanksgiving Day |
+| Fri 25 Dec | Christmas Day |
+
+### 2026 early closes (confirmed)
+
+| Date | Regular close | Extended close |
+| --- | --- | --- |
+| Fri 27 Nov | 13:00 ET | 17:00 ET |
+| Thu 24 Dec | 13:00 ET | 17:00 ET |
+
+The module also carries 2025 and 2027. Any other year fails closed (`calendar_known=false` → `market_open` denies), so
+a stale calendar can never silently trade. Source: <https://www.nyse.com/markets/hours-calendars> (fetched 2026-11-17).
+
+## 3. Risk limits (deterministic, fail-closed)
+
+`backend/app/risk.py` is the only order-approval authority. LLM output can explain a denial, never overrule it.
+
+| Rule | Limit | Behaviour |
+| --- | --- | --- |
+| Symbol weight | < 40% of equity | Deny |
+| Execution symbol budget | < 38% (2% safety buffer) | Deny |
+| Gross exposure | ≤ 100% | Deny |
+| Leverage | ≤ 1.0× | Deny |
+| Daily loss | −2% of day-start equity | Deny new intents; exits allowed |
+| Drawdown | −8% | Halve new size |
+| Drawdown | −15% | Halt new entries |
+| Intraday data age | 900 s | Deny |
+| Daily data age | 96 h | Deny (watchdog/reporting) |
+| Stale price (order vs last 30m close) | 1% | Deny |
+| Order cap | 200 orders/day | Deny |
+| Open positions | 100 | Deny new symbol |
+| EOD entry block | 5 min before regular close | Deny buys; exits allowed |
+| Forced flat | regular close | Backtests flatten; EOD flatten window |
+| Kill switch | any time | Blocks entries; liquidation still allowed |
+
+- Competition caps (200 orders/day, 100 positions, 40% concentration, no leverage) are **confirmed** as the rules given
+  in the competition brief and encoded in `config/trading.json` + `risk.LIMITS`.
+- **Assumption:** the brief's concentration cap applies per symbol across the whole account, which is how it is
+  implemented. Organizer confirmation is question Q4.
+
+## 4. Execution correctness
+
+- **Cumulative reports.** The execution agent reports `filled_qty` as the cumulative fill for one ticket. Only the delta
+  since the last accepted report moves the ledger. Repeated, duplicate and out-of-order reports are no-ops. A stale
+  partial cannot downgrade a fill. A report larger than the ticket or with a non-positive price is rejected.
+- **Idempotency.** `paper_orders.idempotency` is unique; a second submit returns `duplicate` without resubmitting.
+  Process-wide and per-symbol locks keep concurrent orders inside the 38% budget.
+- **Timeout / crash.** An accepted order with a lost response is stored `unknown`; reconciliation matches it by broker
+  order id or by the idempotency text embedded in the ticket, applies only the fill delta, and never resubmits.
+- **Agent trust boundary.** `/api/execution/agent-state` and `/api/execution/report` require `X-Agent-Token`
+  (`secrets.compare_digest`), fail closed with 503 when unconfigured, and reject forged account ids (409), wrong market
+  (422) and non-finite numbers. `agent_token` is never returned by `/api/config`.
+- **EOD flatten.** Quantity is floored and capped at the open position, so a flatten can never flip a position. Outside
+  regular hours the flatten uses a limit order because market orders do not exist there.
+
+## 5. Fee model and backtest costs
+
+Confirmed moomoo US retail schedule (Moomoo Financial Inc. fee schedule, updated 2026-10-01):
+
+| Item | Fee | Side |
+| --- | --- | --- |
+| Commission (stocks, ETFs, ADRs, REITs) | $0 | — |
+| Platform fee | $0 (promotion) | — |
+| SEC fee | 0.0000206 × transaction amount, min $0.01/trade | Sells only |
+| Trading Activity Fee | $0.00/share | Sells only |
+| Consolidated Audit Trail | $0.000003/share (NMS stocks) | Both sides per schedule |
+| Non-retail commission | $0.0049/share, min $0.99/order | Only if classified non-retail |
+| ADR custodian | $0.01–$0.05/share/year | ADR holders only (not SPY/QQQ/IWM) |
+
+Source: <https://www.moomoo.com/us/support/topic4_66> (fetched 2026-11-17).
+
+- The previous research model ($0.0035/share commission + $0.001/share slippage) is **not** the moomoo schedule. The
+  backtester now takes an explicit cost model: evidenced broker fees + an explicit slippage assumption. Legacy runs are
+  preserved and labelled with the model that produced them.
+- **Assumption A1:** paper (simulated) trades are charged the same schedule as retail live trades. The fee page does not
+  discuss paper accounts. Organizer question Q2.
+- **Assumption A2:** slippage. Backtests apply a configurable per-share or basis-point slippage to model queue and
+  impact. This is a research assumption, not a broker fee; it is stated in every run's diagnostics.
+- **Assumption A3:** short borrow is free unless moomoo reports otherwise. Borrow fees are not modelled. Question Q3.
+
+## 6. Strategies
+
+### Strategy A — ETF Noise-Band Momentum (production candidate)
+
+- Confirmed methodology: Zarattini, Aziz & Barbon (2025), 14-session time-of-day volatility bands, overnight-gap-adjusted
+  boundaries, semi-hourly evaluation, stop at max(band, VWAP) for longs / min(band, VWAP) for shorts, flat at the close.
+- Universe SPY, QQQ, IWM; no leverage; long/short and long-only variants; engine version 2.
+- **Confirmed decision:** Strategy A trades the regular session only. Premarket/after-hours signals are not routed, because
+  bands and stops assume RTH prices and extended-hours liquidity is materially different.
+- **Unconfirmed:** the short lifecycle on the paper account (open short → stop → cover) has never been executed; only
+  read-only capacity was verified. It remains mock-tested only.
+- Results are reported as measured (no tuning on the evaluation window). Current sample: QQQ long/short +6.23% (Sharpe
+  0.73); equal-capital portfolio +4.40% vs buy & hold +10.56%. Every variant trails buy & hold on this sample.
+
+### Strategy B — AI News Hunter (shadow only)
+
+- Keeps news/sentiment as context; never triggers or vetoes a trade by itself.
+- Price/volume confirmation is required before a shadow entry; provenance and timestamps are stored per item.
+- Social sources are added only where legitimately accessible; nothing is fabricated. Shadow metrics are tracked.
+- Read-only: cannot call execution endpoints.
+
+### Strategy C — Enhanced Momentum (research/shadow)
+
+- Implementation retained; shadow tracking and comparative performance completed. No tuning on the evaluation sample.
+- Simulated strategy results are always shown separately from competition paper performance.
+
+## 7. Automation and scheduling
+
+- Confirmed (Qoder CLI scheduled tasks, `docs.qoder.com/cli/scheduled-reference`): 5-field cron interpreted in the local
+  time zone, **no 60-minute minimum**; `*/10` is a documented example. Jitter up to 10% of the interval (max 15 min);
+  recurring tasks auto-expire after 7 days; max 50 tasks; a file lock ensures one scheduler process per project.
+- Confirmed (Qoder Cloud Agents Forward Schedule API): trigger types `cron`, `once`, `interval`, `manual` with an IANA
+  timezone; `execution.max_concurrent_runs`, `max_attempts` (1–2), `timeout_ms`. A trigger that exceeds concurrency is
+  recorded as `skipped` with `error.type=concurrency_limit_reached` — overlapping runs cannot stack.
+- **Decision:** the first cloud run is signal-only (read data, compute Strategy A state, log a decision). Order delivery
+  stays off until the signal-only run's logs are verified.
+- **Decision:** no recurring paid schedule is created without explicit user approval. Schedule definitions are prepared
+  and documented first.
+- Duplicate protection: idempotency keys derive from the signal timestamp; the risk gate rejects an idempotency key that
+  is already open; reconciliation only resolves existing tickets.
+
+## 8. Open organizer questions
+
+| # | Question | Why it matters |
+| --- | --- | --- |
+| Q1 | Does the paper account accept orders 4:00–20:00 ET, and which order types per session? | Our extended-hours rules are modelled from NYSE, not from a moomoo paper API document. |
+| Q2 | Are simulated fills charged the retail fee schedule (SEC fee on sells, CAT)? | Affects reported net performance and the backtest cost model. |
+| Q3 | Does paper short selling incur borrow fees or locate requirements? | Short leg of Strategy A. |
+| Q4 | Is the concentration cap per symbol per account, and does it include the short leg gross? | Implemented as per-symbol account weight. |
+| Q5 | Do paper positions auto-liquidate at the close, or can they carry overnight? | Our policy is flat at the close; the platform's behaviour is unverified. |
+| Q6 | Starting equity, ranking metric, and whether drawdown/halt rules are part of eligibility. | Submission reporting. |
+
+## 9. Change control
+
+- Risk limits change only through a reviewed configuration change with a recorded rationale in
+  `docs/IMPLEMENTATION_LOG.md`. A limit is never relaxed to make a test pass.
+- Execution stays disabled until the user separately authorizes order submission. Enabling `automation_enabled` or
+  `allow_order_submission` without written authorization is a policy violation.
+- New assumptions are added to this file with the label **Assumption** before they influence behaviour.

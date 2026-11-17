@@ -5,11 +5,11 @@ import math
 import threading
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime, time as dtime, timezone
+from datetime import datetime, timezone
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
-from . import market_data, news_hunter, risk, watchdog
+from . import market_calendar, market_data, news_hunter, risk
 from .config import settings
 from .db import session
 
@@ -410,15 +410,25 @@ class ExecutionEngine:
 
         ts, close = latest_quote(intent.symbol)
         age = int(now.timestamp() - ts) if ts else None
-        phase = watchdog._market_phase(now)
+        calendar = market_calendar.session_for(now)
+        phase = calendar.phase
         open_positions = {s: {"qty": float(p["qty"]), "price": float(p["avg_price"])} for s, p in positions.items()}
+
+        existing = self._reference_position(intent.symbol)["qty"]
+        signed = intent.qty if intent.side == "buy" else -intent.qty
+        projected = existing + signed
+        entry = abs(projected) > abs(existing) + 1e-9
+        reduces = abs(projected) < abs(existing) - 1e-9
+
         market = risk.MarketContext(
             data_age_seconds=age,
-            is_market_open=None if phase == "open" else False,
+            is_market_open=None if calendar.accepting_orders else False,
             now=now,
             kill_switch=risk.kill_switch_engaged(),
             open_idempotency_keys=_open_keys(),
             orders_today=_orders_today(now),
+            session=calendar.to_dict(),
+            extended_hours=False,
         )
         portfolio = risk.Portfolio(
             equity=equity,
@@ -451,16 +461,21 @@ class ExecutionEngine:
         else:
             check("stale_price", False, f"{intent.symbol}: no 30m bar to validate price against")
 
-        existing = self._reference_position(intent.symbol)["qty"]
-        signed = intent.qty if intent.side == "buy" else -intent.qty
-        projected = existing + signed
-        entry = abs(projected) > abs(existing) + 1e-9
         weight = abs(projected) * price / equity if equity > 0 else float("inf")
         check(
             "execution_symbol_budget",
             weight < EXECUTION_LIMITS["symbol_budget"],
             f"{intent.symbol} projected weight {weight:.2%} (budget <{EXECUTION_LIMITS['symbol_budget']:.0%})",
         )
+
+        strategy_ok, strategy_detail = market_calendar.strategy_allows_phase(intent.strategy, phase)
+        check(
+            "strategy_session",
+            strategy_ok or reduces,
+            f"{strategy_detail} (session={phase}); exits may still reduce exposure",
+        )
+        type_ok, type_detail = market_calendar.order_type_allowed(phase, intent.order_type)
+        check("order_type_session", type_ok, type_detail)
 
         if intent.side == "buy":
             cost = intent.qty * price * (1 + EXECUTION_LIMITS["cash_buffer"]) + intent.qty * 0.0035
@@ -473,8 +488,12 @@ class ExecutionEngine:
                 f"short qty {intent.qty:g} vs capacity {capacity if capacity is not None else 'unverified'}",
             )
 
-        if entry and now.time() >= dtime(15, 55):
-            check("eod_entries", False, "new exposure is blocked inside the EOD liquidation window")
+        if entry and now >= calendar.entry_cutoff:
+            check(
+                "eod_entries",
+                False,
+                f"new exposure is blocked at or after {calendar.entry_cutoff.strftime('%H:%M')} ET",
+            )
 
         if require_heartbeat:
             heartbeat = scheduler_health(now=now)
@@ -486,7 +505,7 @@ class ExecutionEngine:
             "checks": checks,
             "violations": [row for row in checks if not row["passed"]],
             "risk": risk_result,
-            "reference": {"ts": ts, "close": close, "age_seconds": age, "phase": phase},
+            "reference": {"ts": ts, "close": close, "age_seconds": age, "phase": phase, "session": calendar.to_dict()},
             "evaluated_at": now.isoformat(),
         }
 
@@ -743,6 +762,9 @@ class ExecutionEngine:
                 continue
             ts, close = latest_quote(symbol)
             price = close or float(row.get("avg_price") or 0.0)
+            # Outside regular hours only limit orders exist, so a delayed flatten cannot pretend
+            # to be a market order.
+            order_type = "market" if market_calendar.session_for(now).phase == "open" else "limit"
             intent = Intent(
                 strategy="execution",
                 symbol=symbol,
@@ -750,7 +772,8 @@ class ExecutionEngine:
                 qty=close_qty,
                 price=price,
                 idempotency=f"eod-{day}-{symbol}",
-                order_type="market",
+                order_type=order_type,
+                limit_price=price if order_type == "limit" else None,
                 note="end-of-day flatten",
             )
             outcome = self.submit(intent, now=now, allow_delivery=allow_delivery)

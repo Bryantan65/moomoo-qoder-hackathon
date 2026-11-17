@@ -383,3 +383,53 @@ Independent review findings (ChatGPT, private repo) — all three confirmed and 
 +2 `test_risk.py` (gross exposure regression), +2 `test_execution.py` (cumulative report delta, overfill/status rejection),
 +5 `test_execution_api.py` (token required, fail-closed without token, forged identity/positions rejected, duplicate report
 no double count, invalid status/overfill rejected). Full suite **80 passed**; `npx tsc -b` clean.
+
+## Session 7 — Exchange calendar, session gate, DECISIONS.md (2026-11-17)
+
+### Evidence gathered
+
+- NYSE "Holidays & Trading Hours" (fetched 2026-11-17): Arca Equities early session 4:00–9:30 a.m. ET; early session and
+  late session 4:00–8:00 p.m. ET for Arca Equities / American / National / Texas; early closes 1:00 p.m. regular and
+  5:00 p.m. late; full 2026 holiday list including Thanksgiving (Nov 26) and the Nov 27 / Dec 24 early closes.
+- moomoo US fee schedule (moomoo.com/us/support/topic4_66, updated 2026-10-01): $0 commission, $0 platform fee, SEC fee
+  0.0000206 × notional on sells (min $0.01), TAF $0.00/share sells, CAT $0.000003/share, non-retail $0.0049/share min
+  $0.99. Recorded. The backtest cost model is still the old assumption; parameterisation is the next task.
+- Qoder CLI scheduled tasks reference: 5-field cron in local time, **no 60-minute minimum**, 7-day auto-expiry, jitter
+  ≤10% of interval, missed-run prompt at start, single-process file lock. The earlier "60-minute cloud minimum" claim was
+  wrong and has been removed from the README.
+- QCA Forward Schedule API: cron/once/interval/manual triggers with IANA timezone, `max_concurrent_runs`, `max_attempts`
+  1–2, skipped runs recorded as `concurrency_limit_reached`.
+
+### Built
+
+- `backend/app/market_calendar.py`: frozen `Session` (phase, trading_day, holiday, early_close, rth_open/close,
+  extended_open/close, entry_cutoff, calendar_known), 2025–2027 holidays and early closes, phase resolution
+  (closed → premarket → open → after_hours), `order_type_allowed` (market orders RTH only), `strategy_allows_phase`
+  (Strategy A = RTH only). Years outside the table fail closed.
+- `risk.py`: `MarketContext.session` / `.extended_hours`; session-aware `market_open` (denies unknown years), new
+  `extended_hours_entry` check, session-aware `eod_window`, `eod_liquidation_due` from the calendar (cutoff → close+10m).
+- `execution.py`: builds the session once per evaluation, passes it to risk, adds `strategy_session` and
+  `order_type_session` checks, blocks entries at `entry_cutoff`, returns the session in the reference payload, and uses a
+  limit order for EOD flatten outside RTH (market orders do not exist there).
+- `watchdog.py`: session-aware staleness (only flags during trading phases) and session in `data_health()`.
+- `main.py`: `/api/health` and `/api/config` expose the current session.
+
+### Docs
+
+- `DECISIONS.md` created: confirmed rules with sources, hours/holiday/early-close tables, risk limits, execution
+  correctness, fee schedule vs the research assumption, strategy A/B/C scope, scheduling facts, and six open organizer
+  questions. Assumptions are labelled individually and never presented as confirmed rules.
+- `docs/risk-policy.md` rewritten: removed the false "routing component does not exist", "no code path that submits an
+  order" and "reconciliation is not_run because it must be implemented" statements; documents the ticket model, the
+  session checks and the real reconciliation behaviour.
+- `README.md`: test counts corrected, the "60-minute cloud minimum" claim removed, execution-gate invariant rewritten to
+  match the ticket broker, calendar and `DECISIONS.md` added to the architecture map.
+
+### Tests — 97 passed
+
++16 `test_market_calendar.py` (phase boundaries, RTH window, Thanksgiving, day-after early close at 12:55/13:00/17:00,
+order-type restrictions, Strategy A RTH-only, holiday denial, unknown-year fail-closed, extended-hours opt-in, watchdog
+phases) and +4 `test_execution.py` (after-hours entry denied for A, after-hours exit only as a limit, early-close entry
+block at 12:56, holiday blocks all orders). `python -m pytest tests -q` → **97 passed**; `npx tsc -b` clean.
+
+Nothing was submitted, no automation was enabled, no schedule was created.

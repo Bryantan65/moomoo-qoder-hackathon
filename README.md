@@ -20,9 +20,11 @@ Moomoo × Qoder AI Trading Agent Challenge (17–28 Nov 2026).
 | Strategy C enhanced momentum | Implemented, shadow research | `backend/app/enhanced_momentum.py`, `test_enhanced_momentum.py` |
 | Risk engine (deterministic, fail-closed) | Implemented; exercised live; competition caps wired | Denial trace recorded in `/api/risk` |
 | Dashboard (7 pages, dark) | Implemented; running & browser-verified | `.shots/*.png`, `data/exec-page.png` |
-| Paper execution engine | Implemented, gated off by default, mock-tested | `backend/app/execution.py`, `test_execution.py` (20), `test_execution_api.py` (8) |
+| Paper execution engine | Implemented, gated off by default, mock-tested | `backend/app/execution.py`, `test_execution.py` (24), `test_execution_api.py` (8) |
 | Paper order routing | Deliberately gated: tickets only; nothing sent | `delivery_enabled=false`, no orders submitted |
+| Session calendar (4:00–20:00 ET, holidays, early closes) | Implemented, tested | `backend/app/market_calendar.py`, `test_market_calendar.py` (16) |
 | Cloud agents | Read-only vault session verified earlier; no recurring deployment | Agent Operations page |
+| Decisions / rule source of truth | Written | `DECISIONS.md` |
 
 **Real results snapshot** (no leverage, paper costs, benchmarks fee-free over the same window): QQQ long_short +6.23%
 (Sharpe 0.73) leads Strategy A; the equal-capital portfolio returns **+4.40%** against buy & hold **+10.56%** and
@@ -37,9 +39,11 @@ live feed and the Intelligence page work today. Re-login (quote scope only) rema
 requested.
 Structural account checks (5829922, visible, competition, not 5825020) pass. Short selling is **confirmed read-only** through
 the MCP connector (`sim_trade_max_buy_sell`: `max_sell_short_qty` 225 for US.SPY); the CLI-backed funds path is still blocked
-by the logged-out token. The paper execution engine exists and is mock-tested (71 tests) but delivery is hard-disabled: no
-order has been submitted. The CLI-backed `moomoo-unusual-*` skills are not installed and stay uninstalled; any install must
-name each read-only skill explicitly (never `*`, never trading/crypto).
+by the logged-out token. The paper execution engine exists, is covered by 32 execution tests inside a **97-test** suite, and
+delivery is hard-disabled: no order has been submitted. Session rules (4:00–20:00 ET, holidays, early closes, order-type
+restrictions) are enforced by the risk gate from the NYSE calendar; every rule and every assumption is listed in
+`DECISIONS.md`. The CLI-backed `moomoo-unusual-*` skills are not installed and stay uninstalled; any install must name each
+read-only skill explicitly (never `*`, never trading/crypto).
 
 ## Architecture
 
@@ -53,12 +57,15 @@ backend/   FastAPI + pandas + SQLite (WAL), port 8000
   app/backtests.py            run matrix, persist runs/trades/equity/signals
   app/metrics.py              performance + buy & hold benchmark
   app/risk.py                 deterministic pre-trade gate, kill switch, events
+  app/market_calendar.py      NYSE sessions: premarket/RTH/after-hours, holidays, early closes
   app/execution.py            gated paper engine: preflight, idempotency, tickets, reconcile, EOD flatten
+  app/watchdog.py             data-freshness watchdog, session-aware
   app/accounts.py             paper-account discovery, funds snapshot, verification
   app/db.py                   schema, init, session
   app/main.py                 REST API
 config/trading.json           account + execution gate (dry-run)
 reference/beat-the-market.*   source paper used for the Strategy A rules
+DECISIONS.md                  confirmed rules, assumptions, evidence, open questions
 docs/                         strategy, risk, implementation log
 ```
 
@@ -94,8 +101,9 @@ curl -X POST http://127.0.0.1:8000/api/data/import
 ## Safety invariants
 
 1. Paper only. Account 5829922 is verified before use; 5825020 is explicitly rejected as legacy practice.
-2. Order submission requires **all** of: `allow_order_submission=true`, a non-dry-run mode, and routing code that does not
-   exist yet. Two of the three are permanently false in this build.
+2. Order submission requires **all** of: `allow_order_submission=true`, a non-dry-run mode, `delivery_enabled=true`, a
+   token-authenticated agent that has reported verified 5829922 state, and explicit written approval. All five are false or
+   absent in this build, and the ticket broker itself never calls an order endpoint.
 3. The LLM has no risk authority. `app/risk.py` denies on stale data, loss limits, concentration, leverage, duplicates,
    unknown equity, closed market, kill switch, or non-paper modes.
 4. Research/news agents are read-only. News sentiment never triggers a trade.
@@ -123,5 +131,11 @@ curl -X POST http://127.0.0.1:8000/api/data/import
 - Exact three-ticker requirement is unresolved with organizers; SPY/QQQ/IWM are tested independently, not assumed.
 - 30-minute VWAP approximates the paper's 1-minute VWAP until finer data is imported.
 - Same-bar reversal is a configurable deviation; the published paper evaluates stops without reversal.
-- Cloud scheduling cannot meet a 30-minute cadence (minimum 60 minutes); a local Qoder cron or desktop scheduler is
-  required for live monitoring.
+- Fees: the backtester applies the evidenced moomoo schedule ($0 commission, SEC fee on sells) plus a labelled slippage
+  assumption; whether paper fills are charged is unconfirmed (organizer question Q2).
+- Cloud cadence: the observed 60-minute minimum claim is **not** a Qoder limit — the CLI scheduled-task reference documents
+  5-field cron with no minimum. No schedule has been created; a signal-only run needs approval first.
+- Extended-hours behaviour of the paper API itself (order types accepted, forced liquidation) is modelled from the NYSE
+  calendar and needs organizer confirmation (Q1/Q5).
+
+Open questions and their status live in `DECISIONS.md` §8.

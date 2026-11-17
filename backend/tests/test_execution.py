@@ -415,3 +415,58 @@ def test_report_cannot_fill_more_than_the_ticket() -> None:
     assert execution._ledger_positions(engine.account_id) == {}
     assert _fills_count() == 0
     assert _order_row(ticket)["filled_qty"] == pytest.approx(0)
+
+
+def test_after_hours_entries_are_blocked_for_strategy_a() -> None:
+    after_hours = datetime(2026, 11, 17, 17, 0, tzinfo=NY)
+    _seed_bar("SPY", after_hours, 100.0)
+    broker, engine = _engine()
+    out = engine.submit(_intent(), now=after_hours)
+
+    assert out["status"] == "blocked"
+    rules = _rules(out)
+    assert rules["strategy_session"]["passed"] is False
+    assert rules["order_type_session"]["passed"] is False  # market orders do not exist after 16:00
+    assert broker.orders == []
+
+
+def test_after_hours_exit_is_allowed_only_as_a_limit_order() -> None:
+    after_hours = datetime(2026, 11, 17, 17, 0, tzinfo=NY)
+    _seed_bar("SPY", after_hours, 100.0)
+    broker = MockBroker(positions={"SPY": 10})
+    engine = ExecutionEngine(broker, allow_delivery=True)
+    _seed_ledger("SPY", 10, 100.0)
+
+    market_exit = engine.evaluate(_intent(side="sell", qty=10), now=after_hours)
+    market_rules = {row["rule"]: row for row in market_exit["checks"]}
+    assert market_rules["order_type_session"]["passed"] is False
+    assert market_rules["strategy_session"]["passed"] is True  # exits may reduce exposure
+
+    limit_exit = engine.evaluate(
+        _intent(side="sell", qty=10, order_type="limit", limit_price=100.0), now=after_hours
+    )
+    limit_rules = {row["rule"]: row for row in limit_exit["checks"]}
+    assert limit_rules["order_type_session"]["passed"] is True
+    assert limit_exit["allowed"] is True
+
+
+def test_early_close_blocks_new_entries_from_1255() -> None:
+    early = datetime(2026, 11, 27, 12, 56, tzinfo=NY)
+    _seed_bar("SPY", early, 100.0)
+    broker, engine = _engine()
+    out = engine.submit(_intent(), now=early)
+
+    assert out["status"] == "blocked"
+    assert _rules(out)["eod_entries"]["passed"] is False
+    assert broker.orders == []
+
+
+def test_holiday_blocks_all_orders() -> None:
+    holiday = datetime(2026, 11, 26, 12, 0, tzinfo=NY)
+    _seed_bar("SPY", holiday, 100.0)
+    broker, engine = _engine()
+    out = engine.submit(_intent(), now=holiday)
+
+    assert out["status"] == "blocked"
+    assert _rules(out)["market_open"]["passed"] is False
+    assert broker.orders == []

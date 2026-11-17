@@ -1,26 +1,18 @@
 from __future__ import annotations
 
-from datetime import datetime, time as dtime, timezone
+from datetime import datetime, timezone
 from typing import Any
-from zoneinfo import ZoneInfo
 
+from . import market_calendar
 from .db import session
 
-NY = ZoneInfo("America/New_York")
-RTH_OPEN = dtime(9, 30)
-RTH_CLOSE = dtime(16, 10)
+NY = market_calendar.NY
 TIMEFRAME_LIMIT_SECONDS = {"30m": 2700, "1d": 4 * 86400}
 
 
 def _market_phase(now: datetime) -> str:
-    if now.weekday() >= 5:
-        return "weekend"
-    current = now.time()
-    if current < RTH_OPEN:
-        return "premarket"
-    if current < RTH_CLOSE:
-        return "open"
-    return "closed"
+    """Exchange-aware phase: premarket, open, after_hours, closed, weekend or holiday."""
+    return market_calendar.phase_for(now)
 
 
 def data_health(now: datetime | None = None) -> dict[str, Any]:
@@ -29,7 +21,8 @@ def data_health(now: datetime | None = None) -> dict[str, Any]:
     if now.tzinfo is None:
         now = now.replace(tzinfo=NY)
     now = now.astimezone(NY)
-    phase = _market_phase(now)
+    calendar = market_calendar.session_for(now)
+    phase = calendar.phase
     with session() as conn:
         rows = conn.execute(
             "SELECT symbol, timeframe, MAX(ts) AS ts FROM bars GROUP BY symbol, timeframe ORDER BY symbol, timeframe"
@@ -48,7 +41,7 @@ def data_health(now: datetime | None = None) -> dict[str, Any]:
         ts = datetime.fromtimestamp(int(latest), tz=timezone.utc)
         age = int((now - ts.astimezone(NY)).total_seconds())
         limit = TIMEFRAME_LIMIT_SECONDS.get(timeframe, 4 * 86400)
-        is_stale = phase == "open" and timeframe == "30m" and age > limit
+        is_stale = phase in market_calendar.TRADING_PHASES and timeframe == "30m" and age > limit
         if is_stale:
             stale += 1
         streams.append(
@@ -67,17 +60,18 @@ def data_health(now: datetime | None = None) -> dict[str, Any]:
         note = "The bar cache is empty; import bars before relying on freshness."
     elif stale:
         status = "stale"
-        note = f"{stale} intraday stream(s) older than the watchdog limit while the market is open."
+        note = f"{stale} intraday stream(s) older than the watchdog limit during the {phase.replace('_', '-')} session."
     else:
         status = "ok"
         note = (
-            "Regular hours have not started; the prior session close is not stale."
-            if phase != "open"
+            f"No freshness check while the session is {phase}."
+            if phase not in market_calendar.TRADING_PHASES
             else "All intraday streams are inside the watchdog limit."
         )
     return {
         "checked_at": now.isoformat(),
         "phase": phase,
+        "session": calendar.to_dict(),
         "status": status,
         "stale_streams": stale,
         "missing_streams": missing,
