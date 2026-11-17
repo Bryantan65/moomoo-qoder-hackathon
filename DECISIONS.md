@@ -179,7 +179,10 @@ Source: <https://www.moomoo.com/us/support/topic4_66> (fetched 2026-11-17).
 - **Decision:** the first cloud run is signal-only (read data, compute Strategy A state, log a decision). Order delivery
   stays off until the signal-only run's logs are verified.
 - **Decision:** no recurring paid schedule is created without explicit user approval. Schedule definitions are prepared
-  and documented first.
+  and documented first in `docs/cloud-schedule.md`; as of 2026-11-17 no template, environment or schedule exists.
+- Implemented: `backend/app/signal_runner.py` performs one idempotent pass (session check, per-symbol Strategy A snapshot
+  from stored bars, `signals` + `decisions` + `agent_runs` records). It never imports the execution engine. Run id is
+  `signal_A_<bar ts>`; a repeat trigger returns `duplicate`; a lock file blocks overlapping local processes.
 - Duplicate protection: idempotency keys derive from the signal timestamp; the risk gate rejects an idempotency key that
   is already open; reconciliation only resolves existing tickets.
 

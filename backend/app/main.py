@@ -10,7 +10,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import accounts, backtests, enhanced_momentum, execution, market_calendar, market_data, moomoo, news_hunter, risk, strategy_noise_band as strat, watchdog
+from . import accounts, backtests, enhanced_momentum, execution, market_calendar, market_data, moomoo, news_hunter, risk, signal_runner, strategy_noise_band as strat, watchdog
 from .config import settings
 from .db import init_db, session
 
@@ -162,6 +162,11 @@ class EnhancedRequest(BaseModel):
     mode: str = "long_short"
     params: dict[str, Any] = Field(default_factory=dict)
     gates: dict[str, Any] = Field(default_factory=dict)
+
+
+class SignalRunRequest(BaseModel):
+    symbols: list[str] = Field(default_factory=lambda: list(settings.universe))
+    as_of: datetime | None = None
 
 
 class KillSwitchRequest(BaseModel):
@@ -439,12 +444,19 @@ def strategy_signals(key: str, symbol: str = "SPY", limit: int = 50) -> dict:
     return {"strategy": key.upper(), "symbol": symbol, "signals": [dict(r) for r in rows]}
 
 
+@app.post("/api/signals/run")
+def run_signals(request: SignalRunRequest | None = None) -> dict:
+    """Signal-only Strategy A run: reads stored bars, records a signal and a decision. Never routes an order."""
+    req = request or SignalRunRequest()
+    for symbol in req.symbols:
+        if symbol not in settings.universe:
+            raise HTTPException(400, f"{symbol} is outside the configured universe")
+    return signal_runner.run_once(now=req.as_of, symbols=list(req.symbols))
+
+
 @app.get("/api/backtests")
 def list_backtests(limit: int = 30) -> list[dict]:
-    return backtests.list_runs(limit=min(limit, 200))
-
-
-@app.get("/api/backtests/{run_id}")
+    return backtests.list_runs(limit=min(limit, 200))@app.get("/api/backtests/{run_id}")
 def get_backtest(run_id: str) -> dict:
     run = backtests.get_run(run_id)
     if not run:

@@ -475,3 +475,47 @@ now asserts P&L against the cost model instead of a hard-coded commission. Full 
 ### Second run of the Sprint list
 
 - 1-minute VWAP remains blocked (CLI logged out). No schedule created, no order sent.
+
+## Session 9 — Signal-only runner, QCA schedule audit (2026-11-17)
+
+### Audit (read-only, no resources created)
+
+`list_forward_schedules`, `list_forward_templates` and `list_forward_environments` are all empty. One agent exists:
+`Market Research Agent` (v2, moomoo MCP read-only, every order/account/crypto tool `always_deny`). No cloud run is
+recorded. From the Forward Schedule schema: cron/once/interval/manual triggers with IANA timezone, `max_concurrent_runs`,
+`max_attempts` 1–2, `timeout_ms`; an over-concurrency trigger is recorded `skipped`, so runs cannot stack.
+
+No schedule, template or environment was created — a recurring paid schedule needs explicit approval, and even a
+one-shot cloud run needs an environment, an identity and a Vault-held repository token that do not exist yet.
+
+### Built — `backend/app/signal_runner.py`
+
+- One pass per invocation: session check (weekend/holiday → `skipped`, no signals), newest 30-min bar per symbol,
+  Strategy A snapshot from stored bars, one `signals` row per symbol, one `decisions` row (`signal_run`) and one
+  `agent_runs` row carrying the per-symbol snapshot and freshness.
+- Never imports `execution`; the payload states `execution: "disabled"`.
+- Idempotent: run id `signal_A_<newest bar ts>`, `INSERT OR IGNORE` on the primary key; a repeat trigger returns
+  `duplicate`; a crashed run older than 20 min can be taken over; `data/.signal_runner.lock` blocks overlapping local
+  processes (stale after 15 min).
+- Honest failure modes: missing bars → `status: failed`; stale bars → `fresh: false` with `bar_age_seconds`.
+- `POST /api/signals/run` exposes the same pass; `python -m app.signal_runner` is the cron entry point.
+
+### Verified on real data (premarket, 2026-11-17 05:15 ET)
+
+Run `signal_A_1794862800`: `3/3 symbols evaluated; 3 new signal(s); stale: SPY, QQQ, IWM` (last bars 2026-11-16 16:00 ET,
+correct for premarket; implied signal `flat` for all three). Immediate re-run → `duplicate`, no new rows. One
+`agent_runs` row, three `signals` rows, one decision.
+
+### Docs
+
+- `docs/cloud-schedule.md`: audit, verified platform capabilities, the exact prepared schedule configuration
+  (`0,30 4-20 * * 1-5` America/New_York, `max_concurrent_runs=1`, 10-minute timeout, Bash/Read/Write only, no MCP),
+  open preconditions (approval, environment, identity, Vault token, persistence of `data/trading.db`) and the checks to
+  run after activation.
+- `DECISIONS.md` §7 and README updated accordingly.
+
+### Tests — 109 passed
+
++6 `test_signal_runner.py`: one run per bar with duplicate suppression, a new bar starts a new run, closed market
+skipped, stale bars flagged, lock prevents overlap, missing bars fail without fabricating signals. Full suite
+**109 passed**.

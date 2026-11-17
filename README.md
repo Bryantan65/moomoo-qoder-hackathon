@@ -24,6 +24,7 @@ Moomoo × Qoder AI Trading Agent Challenge (17–28 Nov 2026).
 | Paper order routing | Deliberately gated: tickets only; nothing sent | `delivery_enabled=false`, no orders submitted |
 | Session calendar (4:00–20:00 ET, holidays, early closes) | Implemented, tested | `backend/app/market_calendar.py`, `test_market_calendar.py` (16) |
 | Cloud agents | Read-only vault session verified earlier; no recurring deployment | Agent Operations page |
+| Signal-only scheduled job | Implemented, verified locally (idempotent); schedule not created | `backend/app/signal_runner.py`, `test_signal_runner.py`, `docs/cloud-schedule.md` |
 | Decisions / rule source of truth | Written | `DECISIONS.md` |
 
 **Real results snapshot** (no leverage, moomoo retail fees + $0.001/share slippage assumption, buy & hold fee-free over
@@ -63,6 +64,7 @@ backend/   FastAPI + pandas + SQLite (WAL), port 8000
   app/market_calendar.py      NYSE sessions: premarket/RTH/after-hours, holidays, early closes
   app/execution.py            gated paper engine: preflight, idempotency, tickets, reconcile, EOD flatten
   app/watchdog.py             data-freshness watchdog, session-aware
+  app/signal_runner.py        idempotent signal-only scheduled pass (no order path)
   app/accounts.py             paper-account discovery, funds snapshot, verification
   app/db.py                   schema, init, session
   app/main.py                 REST API
@@ -118,7 +120,7 @@ curl -X POST http://127.0.0.1:8000/api/data/import
 ## API surface
 
 `GET /api/health` · `GET /api/config` · `GET /api/overview` · `GET /api/account` · `POST /api/account/verify` ·
-`POST /api/data/import` · `GET /api/data/coverage` · `GET /api/strategies` · `GET /api/strategies/A?symbol=` ·
+`POST /api/data/import` · `GET /api/data/coverage` · `GET /api/strategies` · `GET /api/strategies/A?symbol=` · `GET /api/strategies/{key}/signals` · `POST /api/signals/run` ·
 `GET /api/backtests` · `POST /api/backtests/run` · `GET /api/backtests/{id}` · `GET /api/risk` ·
 `POST /api/risk/kill-switch` · `POST /api/risk/check-order` · `GET /api/journal` · `GET /api/agents` ·
 `GET /api/intelligence`
