@@ -1,0 +1,11 @@
+[Unit]
+Description=Nightly trading desk backup
+
+[Timer]
+OnCalendar=*-*-* 02:30:00 America/New_York
+Persistent=true
+AccuracySec=1min
+Unit=tradingdesk-backup.service
+
+[Install]
+WantedBy=timers.target

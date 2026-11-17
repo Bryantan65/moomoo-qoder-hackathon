@@ -1,0 +1,40 @@
+{
+	email {$ACME_EMAIL}
+	admin off
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	# Unauthenticated liveness probe for the host-side ops check and an external monitor.
+	# It exposes nothing beyond "the web tier answered".
+	route /healthz {
+		respond "ok" 200
+	}
+
+	route {
+		basic_auth {
+			{$BASIC_AUTH_USER} {$BASIC_AUTH_HASH}
+		}
+
+		handle /api/* {
+			# The web container uses host networking, so the backend sees 127.0.0.1.
+			# That keeps the loopback-only ingest and broker-sync guards meaningful.
+			reverse_proxy 127.0.0.1:8000
+		}
+
+		handle {
+			root * /srv
+			try_files {path} /index.html
+			file_server
+		}
+	}
+}

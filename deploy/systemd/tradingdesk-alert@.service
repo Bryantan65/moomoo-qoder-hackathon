@@ -1,0 +1,7 @@
+[Unit]
+Description=Send an alert for failed unit %i
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/tradingdesk/alert.env
+ExecStart=/opt/tradingdesk/deploy/scripts/alert.sh %i

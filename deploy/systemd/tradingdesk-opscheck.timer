@@ -1,0 +1,11 @@
+[Unit]
+Description=Read-only desk health check every 10 minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=10min
+AccuracySec=30s
+Unit=tradingdesk-opscheck.service
+
+[Install]
+WantedBy=timers.target

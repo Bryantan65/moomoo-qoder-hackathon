@@ -1,0 +1,12 @@
+[Unit]
+Description=Strategy A signal run (read-only, one bar at a time)
+Requires=docker.service
+After=tradingdesk.service
+OnFailure=tradingdesk-alert@%N.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/tradingdesk/deploy
+ExecStart=/usr/bin/docker compose run --rm -T --no-deps backend python -m app.signal_runner
+TimeoutStartSec=600
+Nice=5
