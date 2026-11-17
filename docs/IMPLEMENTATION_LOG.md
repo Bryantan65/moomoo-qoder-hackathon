@@ -732,3 +732,47 @@ approval, CLI re-login, order authorization).
    push of `84f46cb`. A one-shot local automation `e2afa339-d397-4a3f-8d0c-64bc0ba6f58e` (delete-after-run) creates one
    MIA session on fresh bars, pulls its `agent.message`, ingests it twice (record + duplicate check) and writes
    `data/tonight-cloud-2026-11-17.json`. No orders, no account calls, no new recurring tasks.
+
+## Session 16 — Future-bar guard, cloud band verification, supervised broker round trip
+
+1. **Future placeholder bars ignored.** `strategy_noise_band.latest_snapshot(..., as_of=)` now drops any bar later than
+   `as_of + 60 s`. During RTH the CLS vendor returns the *next* bar with a placeholder close, so the 10:00 ET evaluation
+   used to read a 10:30 bar; `signal_runner` and the `/api/...` endpoints pass `datetime.now(America/New_York)`. Tests
+   pin that a placeholder bar is invisible and that "now" placed on the 10:00 bar still evaluates it.
+2. **Cloud proposals verified against local Strategy A.** `market_intelligence._local_band()` rebuilds bands for the exact
+   bar timestamp from the local 30m cache and `_verify_against_strategy()` rejects the proposal on
+   `local_bar_unavailable` (fail-closed), `strategy_disagrees`, `price_mismatch` (0.5 %) or `band_mismatch`
+   (bands 0.5 %, sigma 30 %). Accepted proposals store a `verification` block with the local close, bands, VWAP and
+   sigma, so a cloud agent can describe bands but cannot invent them or disagree with the rule. Six new ingest tests;
+   `docs/cloud-schedule.md` documents the tolerance table. Commit `df9055f`.
+3. **Supervised broker-connectivity round trip (paper account 5829922).** Explicitly approved as two separate orders,
+   each submitted once after a broker-state re-check. BUY `3326747` — 1 SPY market intraday, filled 1 @ 738.79,
+   15:00:53→15:00:57 UTC, text `smoke-buy-1`. SELL `3326755` — 1 SPY market intraday (exactly the confirmed filled
+   quantity), filled 1 @ 737.954, 15:02:44→15:02:51 UTC, text `close-long-3326747`. History re-queried at 15:05 UTC:
+   exactly two orders, both status 4, zero open orders. Final `total_asset` 99,997.174, `mv` 0, `max_power_long`
+   199,994.348, SPY position qty 0 with `today_turnover` −0.836. Derived P&L: gross −0.836, fees 1.99
+   (0.99 buy + 1.00 sell, derived from the cash ledger because the sim API returns no fee or realized-profit fields),
+   net **−2.826**. Recorded in `data/smoke-2026-11-17.json`.
+4. **Labelled honestly.** This was a *broker-connectivity* test, not an end-to-end execution-engine test: delivery is
+   disabled by policy, so the engine evaluated the intent (33 checks, ALLOW) but created no ticket;
+   `paper_orders`/`execution_fills` stayed 0 and the supervised fills have no engine ledger row. Strategy A was flat at
+   the 10:00 bar (SPY 739.33 inside 735.26–743.18); the round trip was not a strategy entry and is not counted as
+   competition performance.
+5. **Guard incident.** The first SELL call was refused by the Qoder Auto-mode guard as a duplicate of the BUY. The broker
+   was queried first (only `3326747` existed), the user re-authorized, and one resubmission with a distinct text
+   succeeded. No retry was ever issued blind, and a later attempt to POST position state was refused as an
+   Auto-mode bypass route and abandoned instead of worked around.
+6. **Dashboard check (browser).** Execution Desk: delivery DISABLED, automation DISABLED, trading gate OFF, open orders 0,
+   all account/permission checks OK with `total_asset=99997.174`, ledger flat. Trade Journal: 0 paper orders, 0 fills,
+   decision trail intact. Overview gap found: "PAPER EQUITY" reads the CLI-verify snapshot, which was never captured, so
+   it shows "no account snapshot yet" although the agent-reported state is live — flagged, not patched.
+7. **Reconciliation path (recommended, not enabled).** Read-only: the agent keeps posting broker cash/positions/orders to
+   `POST /api/execution/agent-state`; an operator sets `CONTROL_TOKEN` and calls `POST /api/execution/reconcile`, which
+   compares the broker book with the engine ledger, records a `reconciliation_runs` row and never submits or auto-heals.
+   It currently answers 503 because `CONTROL_TOKEN` is unset (top bar reads "CONTROL LOCKED"). Displaying actual broker
+   orders/fills in the journal needs a separate read-only broker-import into an observed-orders table; delivery stays off.
+8. **Restrictions unchanged.** `config/trading.json` still `dry_run`, `allow_order_submission=false`,
+   `require_human_approval=true`, `automation_enabled=false`; no custom Qoder agent exists locally; no real-money,
+   crypto, futures or margin tool was called; the Paper Execution Agent's cloud definition was not modified. Total
+   orders submitted: two, one per explicit approval.
+9. **Checks.** `python -m pytest tests -q` → **174 passed**; `npx tsc -b` clean.

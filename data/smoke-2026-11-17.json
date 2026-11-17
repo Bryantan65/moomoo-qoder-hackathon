@@ -1,0 +1,102 @@
+{
+  "label": "Supervised broker-connectivity test (NOT an end-to-end execution-engine test)",
+  "account": {"account_id": "5829922", "market": 100, "account_type": 2, "title": "Moomoo x Qoder AI Paper Trading Agent Challenge"},
+  "strategy_signal_at_submission": "Strategy A flat on SPY/QQQ/IWM at the 10:00 ET bar (SPY 739.33 inside 735.26-743.18); this round trip is a connectivity smoke test, not a strategy entry",
+  "pre_trade_checks": {
+    "orders_today_before": 0,
+    "positions_before": [],
+    "cash_before": {"balance": "100000", "total_asset": "100000", "max_power_long": "200000"},
+    "quote_before": {"US.SPY": {"last_price": 739.269, "data_time_ms": 1794927481075}},
+    "deterministic_engine": {"allowed": true, "checks": 33, "failed": [], "data": "fresh 10:00 ET bar, age 27s"}
+  },
+  "buy": {
+    "request": {"acc_id": "5829922", "market": 100, "symbol": "US.SPY", "order_side": 1, "order_type": 3, "order_trade_time_type": 1, "qty": "1", "text": "smoke-buy-1"},
+    "broker_response": {"ret_code": 0, "order_id": "3326747"},
+    "order_record": {
+      "order_id": "3326747",
+      "symbol": "SPY",
+      "side": 1,
+      "order_type": 3,
+      "qty": "1",
+      "cum_qty": "1",
+      "avg_fill_price": "738.79",
+      "status": 4,
+      "create_time_us": "1794927653000000",
+      "update_time_us": "1794927657000000",
+      "create_time_utc": "2026-11-17T15:00:53Z",
+      "update_time_utc": "2026-11-17T15:00:57Z",
+      "text": "smoke-buy-1"
+    },
+    "position_after": {"symbol": "SPY", "qty": "1", "qty_avbl": "1", "cost_price": "738.79", "cur_price": "738.599", "market_value": "738.599", "unrealized_pnl": "-0.191"},
+    "cash_after": {"balance": "99260.22", "total_asset": "99998.819", "max_power_long": "199259.039", "market_value": "738.599"},
+    "fees_derived": {"amount": 0.99, "method": "cash decrease 739.78 minus fill notional 738.79"}
+  },
+  "sell": {
+    "approval_note": "First attempt was blocked by the Qoder Auto-mode guard (classified as a duplicate); broker was verified to hold only the BUY, the user re-authorized, one resubmission with text close-long-3326747 succeeded.",
+    "request": {"acc_id": "5829922", "market": 100, "symbol": "US.SPY", "order_side": 2, "order_type": 3, "order_trade_time_type": 1, "qty": "1", "text": "close-long-3326747"},
+    "broker_response": {"ret_code": 0, "order_id": "3326755"},
+    "order_record": {
+      "order_id": "3326755",
+      "symbol": "SPY",
+      "side": 2,
+      "order_type": 3,
+      "qty": "1",
+      "cum_qty": "1",
+      "avg_fill_price": "737.954",
+      "status": 4,
+      "create_time_us": "1794927764000000",
+      "update_time_us": "1794927771000000",
+      "create_time_utc": "2026-11-17T15:02:44Z",
+      "update_time_utc": "2026-11-17T15:02:51Z",
+      "text": "close-long-3326747"
+    },
+    "position_after": {"symbol": "SPY", "qty": "0", "qty_avbl": "0"},
+    "cash_after": {"balance": "99997.174", "total_asset": "99997.174", "max_power_long": "199994.348", "market_value": "0"},
+    "fees_derived": {"amount": 1.0, "method": "sell notional 737.954 minus cash received 736.954"}
+  },
+  "round_trip": {
+    "gross_pnl": -0.836,
+    "fees_total_derived": 1.99,
+    "net_pnl": -2.826,
+    "starting_total_asset": 100000,
+    "ending_total_asset": 99997.174,
+    "broker_realized_profit_field": null,
+    "note": "The sim API does not populate realized_profit; P&L is derived from fills and the cash ledger and is labelled as derived."
+  },
+  "final_confirmation": {
+    "checked_at_utc": "2026-11-17T15:05Z",
+    "account": {"account_id": "5829922", "market_id": 100, "account_type": 2, "title": "Moomoo x Qoder AI Paper Trading Agent Challenge"},
+    "orders_today": 2,
+    "orders": [
+      {"order_id": "3326747", "side": 1, "qty": "1", "cum_qty": "1", "avg_fill_price": "738.79", "status": 4, "text": "smoke-buy-1"},
+      {"order_id": "3326755", "side": 2, "qty": "1", "cum_qty": "1", "avg_fill_price": "737.954", "status": 4, "text": "close-long-3326747"}
+    ],
+    "open_orders": 0,
+    "cash": {"balance": "99997.174", "total_asset": "99997.174", "max_power_long": "199994.348", "mv": "0", "realized_profit": null},
+    "positions": [{"symbol": "SPY", "qty": "0", "mv": "0", "today_turnover": "-0.836", "cur_price": "737.355"}],
+    "dashboard": {
+      "execution_desk": "ALL PASS checks, cash total_asset=99997.174, open orders 0, ledger flat, delivery DISABLED, automation DISABLED",
+      "trade_journal": "0 paper orders, 0 fills (by design); decision trail present",
+      "overview_gap": "PAPER EQUITY reads the CLI-verify snapshot, which does not exist, so it shows 'no account snapshot yet' even though the agent-reported state is live"
+    }
+  },
+  "reconciliation_recommendation": {
+    "read_only_path": "Agent posts broker cash/positions/orders to POST /api/execution/agent-state (already used after each fill); operator sets CONTROL_TOKEN and POSTs /api/execution/reconcile, which compares the broker book with the engine ledger, records a reconciliation_runs row and never submits or heals.",
+    "current_blocker": "CONTROL_TOKEN is not configured on the backend, so /api/execution/reconcile answers 503 and the dashboard chip reads CONTROL LOCKED.",
+    "journal_gap": "Supervised MCP fills cannot enter paper_orders/execution_fills while delivery is disabled; a separate read-only broker-import (observed orders/fills table) would display them without opening delivery."
+  },
+  "engine_and_db": {
+    "execution_engine_tickets": 0,
+    "paper_orders_rows": 0,
+    "execution_fills_rows": 0,
+    "reason": "Delivery is disabled by policy; the engine evaluated the intent (ALLOW) but created no routable ticket, so the supervised broker fill has no engine ledger row.",
+    "agent_state_snapshot": "Posted from broker-verified values after each fill so the dashboard mirrors cash, equity and position; positions now empty."
+  },
+  "safety": {
+    "autonomous_trading": "disabled",
+    "delivery_enabled": false,
+    "real_money_tools_called": false,
+    "orders_submitted": 2,
+    "orders_per_approval": "one BUY, one SELL, each explicitly approved"
+  }
+}
