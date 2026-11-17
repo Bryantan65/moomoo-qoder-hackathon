@@ -1,0 +1,402 @@
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from . import metrics
+
+STRATEGY_KEY = "A"
+STRATEGY_NAME = "ETF Noise-Band Momentum"
+ENGINE_VERSION = 2
+
+DEFAULT_PARAMS = {
+    "lookback_sessions": 14,
+    "mode": "long_short",          # long_short | long_only
+    "sizing": "notional",          # notional | vol_target
+    "vol_target": 0.02,
+    "max_leverage": 1.0,
+    "initial_capital": 100_000.0,
+    "commission_per_share": 0.0035,
+    "slippage_per_share": 0.001,
+    "allow_same_bar_reversal": True,
+}
+
+
+@dataclass
+class Params:
+    lookback_sessions: int = 14
+    mode: str = "long_short"
+    sizing: str = "notional"
+    vol_target: float = 0.02
+    max_leverage: float = 1.0
+    initial_capital: float = 100_000.0
+    commission_per_share: float = 0.0035
+    slippage_per_share: float = 0.001
+    allow_same_bar_reversal: bool = True
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> "Params":
+        merged = {**DEFAULT_PARAMS, **(data or {})}
+        return cls(**{k: merged[k] for k in DEFAULT_PARAMS})
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def _session_frame(bars: pd.DataFrame) -> pd.DataFrame:
+    frame = bars.copy()
+    session_ts = pd.to_datetime(frame["ts"], unit="s", utc=True).dt.tz_convert("America/New_York")
+    frame["session"] = session_ts.dt.date
+    frame["tod"] = session_ts.dt.strftime("%H:%M")
+    return frame
+
+
+def intraday_vwap(bars: pd.DataFrame) -> pd.DataFrame:
+    """Cumulative session VWAP from the finest available bars (typical price x volume).
+
+    The paper computes VWAP from 1-minute market-hours trades; feeding 1-minute bars
+    here reproduces that without changing the 30-minute signal cadence.
+    """
+    frame = _session_frame(bars)
+    typical = (frame["high"] + frame["low"] + frame["close"]) / 3.0
+    pv = typical * frame["volume"]
+    cum_pv = pv.groupby(frame["session"]).cumsum()
+    cum_vol = frame["volume"].groupby(frame["session"]).cumsum()
+    frame["vwap_fine"] = np.where(cum_vol > 0, cum_pv / cum_vol.replace(0, np.nan), np.nan)
+    return frame[["ts", "session", "vwap_fine"]].sort_values("ts")
+
+
+def _align_vwap(frame: pd.DataFrame, fine: pd.DataFrame) -> pd.Series:
+    left = frame[["ts", "session"]].sort_values("ts")
+    merged = pd.merge_asof(left, fine, on="ts", by="session", direction="backward")
+    return pd.Series(merged["vwap_fine"].to_numpy(), index=left.index).sort_index()
+
+
+def build_features(bars: pd.DataFrame, params: Params, vwap_bars: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Adds noise bands, VWAP and session context to 30-minute regular-hours bars.
+
+    Definitions follow Zarattini, Aziz & Barbon (2025):
+      move(t-i, HH:MM) = |Close(t-i,HH:MM) / Open(t-i,09:30) - 1|
+      sigma(t,HH:MM)   = mean of move over the previous `lookback` sessions
+      Upper = max(Open_t, Close_{t-1,16:00}) * (1 + sigma)
+      Lower = min(Open_t, Close_{t-1,16:00}) * (1 - sigma)
+    """
+    if bars.empty:
+        return bars.copy()
+
+    frame = _session_frame(bars)
+
+    # moomoo history has occasional partial sessions (half days, data gaps). Bands and
+    # session-open sizing assume a full 09:30-16:00 session, so keep only complete ones,
+    # retaining the newest session in case it is still in progress.
+    counts = frame.groupby("session")["ts"].size()
+    expected = int(counts.mode().iloc[0])
+    last_session = frame["session"].max()
+    keep = counts[counts == expected].index
+    # A short newest session is kept only if it began at the open (still in progress);
+    # a session starting mid-day is a data gap and is dropped like other partials.
+    starts_at_open = frame.loc[frame["session"] == last_session, "tod"].min() == "10:00"
+    if int(counts.loc[last_session]) != expected and starts_at_open:
+        keep = keep.append(pd.Index([last_session]))
+    dropped = int((~frame["session"].isin(keep)).sum())
+    frame = frame[frame["session"].isin(keep)].copy()
+    partial_sessions = int(len(counts) - len(keep))
+
+    grouped = frame.groupby("session", sort=True)
+    frame["session_open"] = grouped["open"].transform("first")
+    frame["session_close"] = grouped["close"].transform("last")
+    frame["bar_index"] = grouped.cumcount()
+    frame["bars_in_session"] = grouped["close"].transform("size")
+    frame["is_last_bar"] = frame["bar_index"] == frame["bars_in_session"] - 1
+
+    prev_close = grouped["session_close"].last().shift(1)
+    frame["prev_session_close"] = frame["session"].map(prev_close)
+
+    frame["abs_move"] = (frame["close"] / frame["session_open"] - 1).abs()
+
+    pivot = frame.pivot_table(index="session", columns="tod", values="abs_move", aggfunc="mean")
+    sigma_table = pivot.shift(1).rolling(params.lookback_sessions, min_periods=params.lookback_sessions).mean()
+    sigma_long = sigma_table.stack().rename("sigma").reset_index()
+    frame = frame.merge(sigma_long, on=["session", "tod"], how="left")
+
+    upper_base = np.maximum(frame["session_open"], frame["prev_session_close"].fillna(frame["session_open"]))
+    lower_base = np.minimum(frame["session_open"], frame["prev_session_close"].fillna(frame["session_open"]))
+    frame["band_upper"] = upper_base * (1 + frame["sigma"])
+    frame["band_lower"] = lower_base * (1 - frame["sigma"])
+
+    typical = (frame["high"] + frame["low"] + frame["close"]) / 3.0
+    pv = typical * frame["volume"]
+    cum_pv = pv.groupby(frame["session"]).cumsum()
+    cum_vol = frame["volume"].groupby(frame["session"]).cumsum()
+    vwap = np.where(cum_vol > 0, cum_pv / cum_vol.replace(0, np.nan), np.nan)
+    frame["vwap"] = pd.Series(vwap, index=frame.index).ffill()
+    missing_vwap = frame["vwap"].isna()
+    if missing_vwap.any():
+        fallback = frame.groupby("session")["close"].transform("mean")
+        frame.loc[missing_vwap, "vwap"] = fallback[missing_vwap]
+
+    daily_ret = grouped["session_close"].last().pct_change()
+    daily_vol = daily_ret.shift(1).rolling(params.lookback_sessions, min_periods=params.lookback_sessions).std(ddof=1)
+    frame["session_vol"] = frame["session"].map(daily_vol)
+
+    vwap_source = "30m typical price"
+    if vwap_bars is not None and not vwap_bars.empty:
+        fine = intraday_vwap(vwap_bars)
+        aligned = _align_vwap(frame, fine)
+        frame["vwap"] = aligned.combine_first(frame["vwap"])
+        vwap_source = f"{_bars_label(vwap_bars)} typical price"
+
+    # DataFrame.merge drops attrs, so attach the diagnostics last.
+    frame.attrs["partial_sessions"] = partial_sessions
+    frame.attrs["partial_bars_dropped"] = dropped
+    frame.attrs["vwap_source"] = vwap_source
+    return frame
+
+
+def _bars_label(bars: pd.DataFrame) -> str:
+    if len(bars) < 2:
+        return "unknown"
+    step = int(np.median(np.diff(np.sort(bars["ts"].to_numpy()))))
+    return {60: "1m", 300: "5m", 900: "15m", 1800: "30m"}.get(step, f"{step}s")
+
+
+def _size_for_day(params: Params, equity_prev: float, session_open: float, session_vol: float | None) -> float:
+    if session_open <= 0 or equity_prev <= 0:
+        return 0.0
+    multiplier = 1.0
+    if params.sizing == "vol_target" and session_vol and session_vol > 0:
+        multiplier = min(params.max_leverage, params.vol_target / float(session_vol))
+    multiplier = min(multiplier, params.max_leverage)
+    return float(np.floor(equity_prev * multiplier / session_open))
+
+
+def run_backtest(
+    bars: pd.DataFrame,
+    params: Params,
+    vwap_bars: pd.DataFrame | None = None,
+    start_ts: int | None = None,
+) -> dict:
+    full_frame = build_features(bars, params, vwap_bars=vwap_bars)
+    total_sessions = int(full_frame["session"].nunique()) if not full_frame.empty else 0
+    frame = full_frame[full_frame["sigma"].notna()]
+    if start_ts is not None:
+        frame = frame[frame["ts"] >= start_ts]
+    frame = frame.reset_index(drop=True)
+    if frame.empty:
+        return {"signals": [], "trades": [], "equity": [], "diagnostics": {"reason": "insufficient history for bands"}}
+
+    cash = params.initial_capital
+    position = 0.0
+    side: str | None = None
+    entry_price = 0.0
+    entry_ts = 0
+    entry_fees = 0.0
+    day_start_equity: dict = {}
+    day_qty: dict = {}
+    trades: list[dict] = []
+    signals: list[dict] = []
+    equity_points: list[tuple[int, float]] = []
+    position_bars = 0
+
+    def fees_for(qty: float) -> float:
+        return abs(qty) * params.commission_per_share
+
+    def fill(price: float, is_buy: bool) -> float:
+        return price + params.slippage_per_share if is_buy else price - params.slippage_per_share
+
+    for row in frame.itertuples(index=False):
+        session = row.session
+        if session not in day_start_equity:
+            day_start_equity[session] = cash + position * row.session_open
+            day_qty[session] = _size_for_day(params, day_start_equity[session], row.session_open, row.session_vol)
+
+        can_enter = not row.is_last_bar
+        upper, lower, vwap = row.band_upper, row.band_lower, row.vwap
+        close = row.close
+
+        def close_position(ts: int, price: float, reason: str) -> None:
+            nonlocal cash, position, side, entry_price, entry_ts, entry_fees
+            if side is None or position == 0:
+                return
+            qty = abs(position)
+            if side == "long":
+                cash += qty * fill(price, False)
+            else:
+                cash -= qty * fill(price, True)
+            exit_fee = fees_for(qty)
+            cash -= exit_fee
+            if side == "long":
+                pnl = (price - entry_price) * qty - entry_fees - exit_fee
+                ret = (price / entry_price - 1) if entry_price else 0.0
+            else:
+                pnl = (entry_price - price) * qty - entry_fees - exit_fee
+                ret = (entry_price / price - 1) if price else 0.0
+            trades.append(
+                {
+                    "side": side,
+                    "qty": qty,
+                    "entry_ts": entry_ts,
+                    "entry_price": round(entry_price, 4),
+                    "exit_ts": ts,
+                    "exit_price": round(price, 4),
+                    "pnl": round(pnl, 2),
+                    "return_pct": ret,
+                    "fees": round(entry_fees + exit_fee, 4),
+                    "exit_reason": reason,
+                }
+            )
+            signals.append(
+                {
+                    "bar_ts": ts,
+                    "action": f"exit_{side}",
+                    "reason": reason,
+                    "price": round(price, 4),
+                    "band_upper": round(upper, 4),
+                    "band_lower": round(lower, 4),
+                    "vwap": round(vwap, 4),
+                    "sigma": round(row.sigma, 6),
+                }
+            )
+            position = 0.0
+            side = None
+            entry_price = 0.0
+            entry_fees = 0.0
+
+        def open_position(new_side: str, ts: int, price: float, reason: str) -> None:
+            nonlocal cash, position, side, entry_price, entry_ts, entry_fees
+            qty = day_qty.get(session, 0.0)
+            if qty <= 0:
+                return
+            price_filled = fill(price, new_side == "long")
+            fee = fees_for(qty)
+            if new_side == "long":
+                cash -= qty * price_filled + fee
+            else:
+                cash += qty * price_filled - fee
+            position = qty if new_side == "long" else -qty
+            side = new_side
+            entry_price = price_filled
+            entry_ts = ts
+            entry_fees = fee
+            signals.append(
+                {
+                    "bar_ts": ts,
+                    "action": f"enter_{new_side}",
+                    "reason": reason,
+                    "price": round(price_filled, 4),
+                    "band_upper": round(upper, 4),
+                    "band_lower": round(lower, 4),
+                    "vwap": round(vwap, 4),
+                    "sigma": round(row.sigma, 6),
+                }
+            )
+
+        # Forced exit at the session close, before any other logic.
+        if row.is_last_bar:
+            if side == "long":
+                close_position(row.ts, close, "session_close")
+            elif side == "short":
+                close_position(row.ts, close, "session_close")
+        else:
+            if side == "long":
+                stop = max(upper, vwap)
+                if close < stop:
+                    close_position(row.ts, close, "trailing_stop")
+                    if (
+                        params.allow_same_bar_reversal
+                        and params.mode == "long_short"
+                        and close < lower
+                        and can_enter
+                    ):
+                        open_position("short", row.ts, close, "cross_below_lower_band")
+            elif side == "short":
+                stop = min(lower, vwap)
+                if close > stop:
+                    close_position(row.ts, close, "trailing_stop")
+                    if (
+                        params.allow_same_bar_reversal
+                        and params.mode == "long_short"
+                        and close > upper
+                        and can_enter
+                    ):
+                        open_position("long", row.ts, close, "cross_above_upper_band")
+
+            if side is None and can_enter:
+                if close > upper:
+                    open_position("long", row.ts, close, "cross_above_upper_band")
+                elif close < lower and params.mode == "long_short":
+                    open_position("short", row.ts, close, "cross_below_lower_band")
+
+        if position != 0:
+            position_bars += 1
+        equity = cash + (position * close if position != 0 else 0.0)
+        equity_points.append((int(row.ts), float(equity)))
+
+    # Flush any position left open because the last bar belonged to an incomplete session.
+    if side is not None and position != 0:
+        last = frame.iloc[-1]
+        close_position(int(last.ts), float(last.close), "session_close")
+
+    perf = metrics.performance(equity_points, trades)
+    total_bars = len(frame)
+    perf["exposure"] = round(position_bars / total_bars, 4) if total_bars else None
+    perf["signals"] = len(signals)
+    diagnostics = {
+        "bars_used": total_bars,
+        "sessions": int(frame["session"].nunique()),
+        "first_bar": int(frame["ts"].iloc[0]),
+        "last_bar": int(frame["ts"].iloc[-1]),
+        "warmup_sessions_dropped": max(total_sessions - int(frame["session"].nunique()), 0),
+        "partial_sessions": full_frame.attrs.get("partial_sessions", 0),
+        "partial_bars_dropped": full_frame.attrs.get("partial_bars_dropped", 0),
+        "vwap_source": full_frame.attrs.get("vwap_source", "30m typical price"),
+        "engine_version": ENGINE_VERSION,
+        "params": params.to_dict(),
+        "methodology": (
+            "Zarattini, Aziz & Barbon (2025) intraday momentum: 14-session time-of-day volatility bands, "
+            "overnight-gap-adjusted boundaries, semi-hourly evaluation, trailing stop at max(band, VWAP) for longs "
+            "and min(band, VWAP) for shorts, flat at the session close."
+        ),
+        "approximations": [
+            f"VWAP is built from {full_frame.attrs.get('vwap_source', '30m typical price')} (typical price x volume), not tick data.",
+            "Signals fill at the evaluation bar close plus $0.001/share slippage; no queue simulation.",
+            "Costs: $0.0035/share commission plus $0.001/share slippage, as in the paper.",
+        ],
+    }
+    return {"signals": signals, "trades": trades, "equity": equity_points, "metrics": perf, "diagnostics": diagnostics}
+
+
+def latest_snapshot(bars: pd.DataFrame, params: Params, symbol: str) -> dict:
+    """Current band state and most recent bar decision, for live/shadow monitoring."""
+    frame = build_features(bars, params)
+    frame = frame[frame["sigma"].notna()]
+    if frame.empty:
+        return {"symbol": symbol, "status": "warming_up", "required_sessions": params.lookback_sessions}
+    last = frame.iloc[-1]
+    close = float(last["close"])
+    upper, lower = float(last["band_upper"]), float(last["band_lower"])
+    location = "above_band" if close > upper else "below_band" if close < lower else "inside_band"
+    # The methodology is flat at the session close, so a completed session implies no position.
+    implied = "flat" if bool(last["is_last_bar"]) else (
+        "long" if location == "above_band" else "short" if location == "below_band" and params.mode == "long_short" else "flat"
+    )
+    return {
+        "symbol": symbol,
+        "status": "ready",
+        "ts": int(last["ts"]),
+        "session": str(last["session"]),
+        "tod": last["tod"],
+        "close": close,
+        "band_upper": round(upper, 4),
+        "band_lower": round(lower, 4),
+        "vwap": round(float(last["vwap"]), 4),
+        "sigma": round(float(last["sigma"]), 6),
+        "location": location,
+        "long_stop": round(max(upper, float(last["vwap"])), 4),
+        "short_stop": round(min(lower, float(last["vwap"])), 4),
+        "implied_signal": implied,
+        "is_last_bar": bool(last["is_last_bar"]),
+    }

@@ -1,0 +1,146 @@
+import { useEffect, useState } from "react";
+import { api, type AgentsView } from "../api";
+import { Badge, Card, Empty, Notice, Row } from "../components";
+import { tsDate } from "../format";
+
+const STATE_TONE: Record<string, "green" | "red" | "amber" | "blue" | "gray"> = {
+  cloud_verified_read_only: "green",
+  local_engine_only: "blue",
+  not_deployed: "gray",
+  disabled: "red",
+};
+
+const STATUS_TONE: Record<string, "green" | "red" | "amber" | "blue" | "gray"> = {
+  succeeded: "green",
+  failed: "red",
+  running: "blue",
+  queued: "amber",
+};
+
+export default function Agents() {
+  const [data, setData] = useState<AgentsView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api
+      .agents()
+      .then(setData)
+      .catch((exc) => setError(exc instanceof Error ? exc.message : String(exc)));
+  }, []);
+
+  return (
+    <div className="page">
+      <header className="page-head">
+        <div>
+          <span className="eyebrow">Qoder Cloud Agents</span>
+          <h1>Agent Operations</h1>
+          <p>
+            Five collaborating roles: Coordinator, Market Research, News Intelligence, Risk Auditor and Execution. Research agents are
+            read-only by policy; only an authorized execution component could route paper orders, and it is disabled.
+          </p>
+        </div>
+        <Badge tone={data?.deployments.length ? "blue" : "gray"}>{data?.deployments.length ? `${data.deployments.length} deployments` : "no recurring deployments"}</Badge>
+      </header>
+
+      {error && <Notice tone="error">{error}</Notice>}
+
+      <div className="grid grid-3">
+        {(data?.roster ?? []).map((member) => (
+          <Card key={member.name} title={member.name} action={<Badge tone={STATE_TONE[member.state] ?? "gray"}>{member.state.replaceAll("_", " ")}</Badge>}>
+            <p className="small muted" style={{ margin: 0, lineHeight: 1.6 }}>{member.role}</p>
+          </Card>
+        ))}
+        {!data && <Card><Empty title="Loading roster">Fetching agent state…</Empty></Card>}
+      </div>
+
+      <div className="grid grid-2-1">
+        <Card title="Cloud connections" action={<span className="sub">server-side only</span>}>
+          {data ? (
+            <>
+              {Object.entries(data.connections).map(([key, value]) => (
+                <Row key={key} label={key.replaceAll("_", " ")} value={<span className="mono small">{value}</span>} />
+              ))}
+              <Notice>
+                Credentials live in the Qoder OAuth vault. The desktop app stores no moomoo password, and local code reads data through the
+                official CLI with a read-only guard.
+              </Notice>
+            </>
+          ) : (
+            <Empty title="Connections unavailable" />
+          )}
+        </Card>
+
+        <Card title="Scheduling">
+          <Row label="Cloud cron minimum" value={`${data?.scheduling.cloud_min_cron_minutes ?? 60} min`} />
+          <Row label="Local cron minimum" value={`${data?.scheduling.local_qoder_cron_min_seconds ?? 60} s`} />
+          <p className="small muted" style={{ lineHeight: 1.65 }}>{String(data?.scheduling.note ?? "")}</p>
+          <Notice tone="warn">
+            No recurring paid deployment has been created. That step requires explicit approval and a separate cost decision.
+          </Notice>
+        </Card>
+      </div>
+
+      <Card title="Recorded agent runs" action={<span className="sub">imported from Qoder Cloud Agent sessions</span>}>
+        {data?.runs.length ? (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Role</th>
+                  <th>Status</th>
+                  <th className="num">Credits</th>
+                  <th>Session</th>
+                  <th>Summary</th>
+                  <th>Source</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.runs.map((run) => (
+                  <tr key={run.id}>
+                    <td>
+                      <div className="small">{run.role}</div>
+                      <div className="mono small muted">{run.agent}</div>
+                    </td>
+                    <td>
+                      <Badge tone={STATUS_TONE[run.status] ?? "gray"}>{run.status}</Badge>
+                    </td>
+                    <td className="num">{run.credits ?? "—"}</td>
+                    <td className="mono small">{run.session_id ?? "—"}</td>
+                    <td className="small" style={{ maxWidth: 420, lineHeight: 1.55 }}>{run.summary}</td>
+                    <td className="mono small muted">{run.source}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <Empty title="No agent runs recorded">Runs appear here when cloud sessions are executed and imported.</Empty>
+        )}
+        <p className="mono small muted" style={{ marginBottom: 0 }}>
+          Session timestamps were imported from Qoder Cloud Agent metadata with date-level precision; {data?.runs[0] ? tsDate(data.runs[0].started_at) : "—"} is the recorded date.
+        </p>
+      </Card>
+
+      <Card title="Separation of duties">
+        <div className="grid grid-3">
+          <div className="band-cell">
+            <span>Research / news agents</span>
+            <strong>Read-only</strong>
+          </div>
+          <div className="band-cell">
+            <span>Risk auditor</span>
+            <strong>Advisory + deterministic engine</strong>
+          </div>
+          <div className="band-cell">
+            <span>Execution component</span>
+            <strong>Disabled</strong>
+          </div>
+        </div>
+        <Notice>
+          An LLM may explain or summarize, but it cannot approve an order or override a failed risk check. Trade decisions require the
+          deterministic gate, and paper routing additionally requires explicit human approval.
+        </Notice>
+      </Card>
+    </div>
+  );
+}

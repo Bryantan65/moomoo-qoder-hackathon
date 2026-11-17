@@ -1,0 +1,123 @@
+# Moomoo × Qoder AI Trading Intelligence Platform
+
+Working name: **Regime-Aware AI Trading Desk** — an AI-assisted, paper-only trading intelligence platform for the
+Moomoo × Qoder AI Trading Agent Challenge (17–28 Nov 2026).
+
+> Competition paper account **5829922** (US, type 2, US$100,000) only.
+> The legacy US$1,000,000 standard paper account (5825020) and any real-money account are never used.
+
+## Status (2026-11-17)
+
+| Area | State | Evidence |
+| --- | --- | --- |
+| Config + paper-only guard | Implemented, tested | `backend/tests/test_api.py`, `config/trading.json` |
+| Read-only moomoo CLI wrapper | Implemented, tested | `backend/tests/test_strategy_and_data.py::test_guard_blocks_order_verbs` |
+| SQLite persistence (WAL) | Implemented, initialized | `data/trading.db`, `backend/app/db.py` |
+| Bar importer (1d, 30m) | Implemented; real data imported | 370 daily + 3,700 30m bars per symbol (2025-09-11 → 2026-11-16) |
+| Strategy A noise-band backtester | Implemented (engine v2); real runs persisted | SPY/QQQ/IWM × long_short/long_only, 264 traded sessions |
+| Strategy A validation | Benchmarks + portfolio + legacy marking done; 1m VWAP blocked | `docs/strategy-a.md` §Validation |
+| Strategy B AI News Hunter | Implemented, shadow only; live skill feeds (no OAuth) | `backend/app/news_hunter.py`, `test_news_hunter.py`, Intelligence page |
+| Strategy C enhanced momentum | Implemented, shadow research | `backend/app/enhanced_momentum.py`, `test_enhanced_momentum.py` |
+| Risk engine (deterministic, fail-closed) | Implemented; exercised live; competition caps wired | Denial trace recorded in `/api/risk` |
+| Dashboard (7 pages, dark) | Implemented; running & browser-verified | `.shots/*.png`, `data/exec-page.png` |
+| Paper execution engine | Implemented, gated off by default, mock-tested | `backend/app/execution.py`, `test_execution.py` (20), `test_execution_api.py` (8) |
+| Paper order routing | Deliberately gated: tickets only; nothing sent | `delivery_enabled=false`, no orders submitted |
+| Cloud agents | Read-only vault session verified earlier; no recurring deployment | Agent Operations page |
+
+**Real results snapshot** (no leverage, paper costs, benchmarks fee-free over the same window): QQQ long_short +6.23%
+(Sharpe 0.73) leads Strategy A; the equal-capital portfolio returns **+4.40%** against buy & hold **+10.56%** and
+matched risk **+3.20%**. Strategy C returns +1.9–2.6% with ~2% exposure. Every backtest trails buy & hold on this
+sample — reported as measured, not tuned. Full table: `docs/IMPLEMENTATION_LOG.md`, methodology: `docs/strategy-a.md`.
+
+**Blocked:** the CLI is logged out (`token.status = not logged_in`, `permissions quote:false trade:false`). That blocks the
+account funds snapshot (HTTP 403), 1-minute bar import (and therefore the 1-minute VWAP validation), unusual-activity
+skills, and any order-lifecycle test. Strategy B news and community sentiment do **not** need it: they read the official
+skills' public HTTP endpoints (`ai-news-search.moomoo.com/news_search` and `/stock_feed`) with no OAuth scope, so the
+live feed and the Intelligence page work today. Re-login (quote scope only) remains a user decision and has not been
+requested.
+Structural account checks (5829922, visible, competition, not 5825020) pass. Short selling is **confirmed read-only** through
+the MCP connector (`sim_trade_max_buy_sell`: `max_sell_short_qty` 225 for US.SPY); the CLI-backed funds path is still blocked
+by the logged-out token. The paper execution engine exists and is mock-tested (71 tests) but delivery is hard-disabled: no
+order has been submitted. The CLI-backed `moomoo-unusual-*` skills are not installed and stay uninstalled; any install must
+name each read-only skill explicitly (never `*`, never trading/crypto).
+
+## Architecture
+
+```
+frontend/  React 18 + Vite + TypeScript, dark trading desk UI (port 5173, proxies /api)
+backend/   FastAPI + pandas + SQLite (WAL), port 8000
+  app/config.py               config/trading.json + .env, single source of truth
+  app/moomoo.py               official CLI wrapper, structural read-only guard
+  app/market_data.py          moomoo history-kline parser, paging, upsert, coverage
+  app/strategy_noise_band.py  Strategy A features + event-driven backtest
+  app/backtests.py            run matrix, persist runs/trades/equity/signals
+  app/metrics.py              performance + buy & hold benchmark
+  app/risk.py                 deterministic pre-trade gate, kill switch, events
+  app/execution.py            gated paper engine: preflight, idempotency, tickets, reconcile, EOD flatten
+  app/accounts.py             paper-account discovery, funds snapshot, verification
+  app/db.py                   schema, init, session
+  app/main.py                 REST API
+config/trading.json           account + execution gate (dry-run)
+reference/beat-the-market.*   source paper used for the Strategy A rules
+docs/                         strategy, risk, implementation log
+```
+
+Data flow: `moomoo CLI (OAuth) → market_data → SQLite → strategy/backtest → API → dashboard`.
+No component other than the guarded CLI wrapper may call moomoo; order-writing verbs are blocked by an allow/deny guard.
+
+## Run locally
+
+```bash
+# backend
+cd backend
+pip install -r requirements.txt
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+
+# frontend (second terminal)
+cd frontend
+npm install
+npm run dev            # http://localhost:5173
+
+# tests
+cd backend
+python -m pytest tests -q
+```
+
+Market data (requires an approved OAuth login):
+
+```bash
+npm install -g github:MoomooOpen/moomoo-cli --install-links=true
+moomoo auth login
+curl -X POST http://127.0.0.1:8000/api/data/import
+```
+
+## Safety invariants
+
+1. Paper only. Account 5829922 is verified before use; 5825020 is explicitly rejected as legacy practice.
+2. Order submission requires **all** of: `allow_order_submission=true`, a non-dry-run mode, and routing code that does not
+   exist yet. Two of the three are permanently false in this build.
+3. The LLM has no risk authority. `app/risk.py` denies on stale data, loss limits, concentration, leverage, duplicates,
+   unknown equity, closed market, kill switch, or non-paper modes.
+4. Research/news agents are read-only. News sentiment never triggers a trade.
+5. Backtest output is labelled simulation and stored separately from paper fills.
+6. Credentials stay server-side in the Qoder OAuth vault / CLI token store; the UI never receives them.
+7. No recurring paid cloud deployment without explicit approval.
+8. No fabricated data: empty tables render as empty states with the reason.
+
+## API surface
+
+`GET /api/health` · `GET /api/config` · `GET /api/overview` · `GET /api/account` · `POST /api/account/verify` ·
+`POST /api/data/import` · `GET /api/data/coverage` · `GET /api/strategies` · `GET /api/strategies/A?symbol=` ·
+`GET /api/backtests` · `POST /api/backtests/run` · `GET /api/backtests/{id}` · `GET /api/risk` ·
+`POST /api/risk/kill-switch` · `POST /api/risk/check-order` · `GET /api/journal` · `GET /api/agents` ·
+`GET /api/intelligence`
+
+`POST /api/risk/check-order` evaluates an intent and logs the decision; it never sends an order.
+
+## Open decisions
+
+- Exact three-ticker requirement is unresolved with organizers; SPY/QQQ/IWM are tested independently, not assumed.
+- 30-minute VWAP approximates the paper's 1-minute VWAP until finer data is imported.
+- Same-bar reversal is a configurable deviation; the published paper evaluates stops without reversal.
+- Cloud scheduling cannot meet a 30-minute cadence (minimum 60 minutes); a local Qoder cron or desktop scheduler is
+  required for live monitoring.

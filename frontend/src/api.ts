@@ -1,0 +1,626 @@
+export type Json = Record<string, unknown>;
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`/api${path}`, {
+    headers: { "Content-Type": "application/json" },
+    ...init,
+  });
+  const text = await response.text();
+  let body: unknown = null;
+  try {
+    body = text ? JSON.parse(text) : null;
+  } catch {
+    body = text;
+  }
+  if (!response.ok) {
+    const detail =
+      body && typeof body === "object" && "detail" in body
+        ? String((body as Record<string, unknown>).detail)
+        : `HTTP ${response.status}`;
+    throw new Error(detail);
+  }
+  return body as T;
+}
+
+export const api = {
+  overview: () => request<Overview>("/overview"),
+  config: () => request<Config>("/config"),
+  health: () => request<Health>("/health"),
+  account: () => request<AccountView>("/account"),
+  accountVerify: () => request<AccountVerifyResult>("/account/verify", { method: "POST" }),
+  strategies: () => request<StrategyMeta[]>("/strategies"),
+  strategyA: (symbol: string) => request<StrategyADetail>(`/strategies/A?symbol=${symbol}`),
+  strategyC: (symbol: string) => request<StrategyADetail>(`/strategies/C?symbol=${symbol}`),
+  runMatrix: (symbols: string[], modes: string[]) =>
+    request<{ runs: { run_id: string; symbol: string; metrics: Metrics }[] }>("/backtests/run", {
+      method: "POST",
+      body: JSON.stringify({ symbols, modes }),
+    }),
+  runEnhanced: (symbols: string[], mode: string) =>
+    request<{ runs: { run_id: string; symbol: string; metrics: Metrics }[] }>("/backtests/enhanced", {
+      method: "POST",
+      body: JSON.stringify({ symbols, mode }),
+    }),
+  runs: () => request<RunSummary[]>("/backtests"),
+  run: (id: string) => request<RunDetail>(`/backtests/${id}`),
+  importData: () => request<{ results: ImportResult[] }>("/data/import", { method: "POST" }),
+  risk: () => request<RiskView>("/risk"),
+  killSwitch: (engaged: boolean, reason: string) =>
+    request<{ kill_switch: boolean }>("/risk/kill-switch", {
+      method: "POST",
+      body: JSON.stringify({ engaged, reason }),
+    }),
+  checkOrder: (payload: OrderCheckPayload) =>
+    request<OrderCheck>(`/risk/check-order`, { method: "POST", body: JSON.stringify(payload) }),
+  journal: () => request<JournalView>("/journal"),
+  execution: () => request<ExecutionStatus>("/execution"),
+  executionProposals: () => request<ExecutionProposalsResult>("/execution/proposals", { method: "POST" }),
+  executionEvaluate: (intent: ExecutionIntentPayload) =>
+    request<ExecutionEvaluation>("/execution/evaluate", { method: "POST", body: JSON.stringify(intent) }),
+  executionReconcile: () => request<ExecutionReconcile>("/execution/reconcile", { method: "POST" }),
+  executionHeartbeat: () => request<ExecutionStatus["scheduler"]>("/execution/heartbeat", { method: "POST" }),
+  agents: () => request<AgentsView>("/agents"),
+  intelligence: () => request<IntelligenceView>("/intelligence"),
+  refreshIntelligence: () =>
+    request<IntelligenceRefreshResult>("/intelligence/refresh", {
+      method: "POST",
+      body: JSON.stringify({ discover: true, page_size: 20, run_shadow: true }),
+    }),
+};
+
+export interface Metrics {
+  total_return?: number | null;
+  cagr?: number | null;
+  sharpe?: number | null;
+  max_drawdown?: number | null;
+  hit_ratio?: number | null;
+  trades?: number | null;
+  exposure?: number | null;
+  profit_factor?: number | null;
+  fees_paid?: number | null;
+  buy_hold?: { total_return?: number | null; max_drawdown?: number | null } | null;
+  [key: string]: unknown;
+}
+
+export interface Coverage {
+  symbol: string;
+  timeframe: string;
+  bars: number;
+  from: string | null;
+  to: string | null;
+}
+
+export interface Overview {
+  account: {
+    account_id: string;
+    label: string;
+    total_asset: number | null;
+    cash: number | null;
+    market_value: number | null;
+    buying_power: number | null;
+    as_of: string | null;
+  };
+  pnl: { cumulative: number | null; cumulative_pct: number | null; drawdown: number | null; note: string };
+  equity_curve: { ts: string; equity: number }[];
+  recent_decisions: Decision[];
+  agent_health: Record<string, number>;
+  open_risk_events: number;
+  kill_switch: boolean;
+}
+
+export interface Config {
+  account: {
+    account_id: string;
+    market_id: number;
+    account_type: number;
+    label: string;
+    paper_only: boolean;
+  };
+  execution: {
+    mode: string;
+    allow_order_submission: boolean;
+    require_human_approval: boolean;
+    automation_enabled?: boolean;
+    adapter?: string;
+    delivery_enabled?: boolean;
+    routing_implemented: boolean;
+  };
+  universe: string[];
+  risk_limits: Record<string, number | string>;
+}
+
+export interface Health {
+  status: string;
+  db: boolean;
+  execution: {
+    mode: string;
+    allow_order_submission: boolean;
+    require_human_approval: boolean;
+    automation_enabled?: boolean;
+    adapter?: string;
+    delivery_enabled?: boolean;
+  };
+  moomoo_cli: { logged_in: boolean; error: string | null; raw: Json };
+  latest_bar: string | null;
+  coverage: Coverage[];
+}
+
+export interface AccountView {
+  latest: {
+    ts?: string;
+    total_asset?: number | null;
+    cash?: number | null;
+    market_value?: number | null;
+    buying_power?: number | null;
+  } | null;
+  last_verification: { account_id: string; ts: string; passed: number; detail: string } | null;
+  history: { ts: string; total_asset: number | null; cash: number | null; market_value: number | null; buying_power: number | null }[];
+  paper_only: boolean;
+}
+
+export interface StrategyMeta {
+  key: string;
+  name: string;
+  short: string;
+  status: string;
+  universe: string[];
+  methodology: string;
+  source?: string;
+  description: string;
+  latest_runs: RunLite[];
+  portfolio?: PortfolioSummary | null;
+  run_count: number;
+  legacy_runs?: number;
+}
+
+export interface PortfolioSummary {
+  run_id: string;
+  total_return: number | null;
+  sharpe: number | null;
+  max_drawdown: number | null;
+  buy_hold: number | null;
+  matched_risk: number | null;
+}
+
+export interface RunLite {
+  symbol: string;
+  run_id: string;
+  mode: string;
+  total_return: number | null;
+  sharpe: number | null;
+  max_drawdown: number | null;
+  trades: number | null;
+  buy_hold: number | null;
+  matched_risk: number | null;
+  engine_version?: number;
+  created_at: string;
+}
+
+export interface Snapshot {
+  status?: string;
+  required_sessions?: number;
+  ts?: number;
+  session?: string;
+  tod?: string;
+  close?: number;
+  band_upper?: number;
+  band_lower?: number;
+  vwap?: number;
+  sigma?: number;
+  location?: string;
+  long_stop?: number;
+  short_stop?: number;
+  implied_signal?: string;
+  is_last_bar?: boolean;
+}
+
+export interface StrategyADetail extends StrategyMeta {
+  symbol: string;
+  coverage: Coverage;
+  snapshot: Snapshot;
+  runs: RunSummary[];
+  validation_runs?: RunSummary[];
+  gates?: Record<string, number>;
+  open_positions: unknown[];
+  shadow_positions: unknown[];
+  status_detail: string;
+}
+
+export interface RunSummary {
+  id: string;
+  strategy: string;
+  symbol: string;
+  config: Record<string, unknown>;
+  metrics: Metrics;
+  diagnostics: Record<string, unknown>;
+  data_from: number | null;
+  data_to: number | null;
+  bars_used: number;
+  created_at: string;
+  engine_version?: number;
+  legacy?: boolean;
+  superseded_reason?: string | null;
+  validation?: boolean;
+}
+
+export interface RunDetail extends RunSummary {
+  trades: BacktestTrade[];
+  equity: { ts: number; equity: number }[];
+}
+
+export interface BacktestTrade {
+  id?: number;
+  run_id?: string;
+  run_symbol?: string;
+  run_created?: string;
+  symbol?: string;
+  side: string;
+  qty: number;
+  entry_ts: number;
+  entry_price: number;
+  exit_ts: number;
+  exit_price: number;
+  pnl: number;
+  return_pct: number;
+  fees: number;
+  exit_reason: string;
+}
+
+export interface Decision {
+  id?: number;
+  ts: string;
+  actor: string;
+  kind: string;
+  summary: string;
+  payload_json?: string;
+}
+
+export interface RiskView {
+  limits: Record<string, number | string>;
+  kill_switch: boolean;
+  execution_gate: {
+    mode: string;
+    allow_order_submission: boolean;
+    human_approval_required: boolean;
+    delivery_enabled?: boolean;
+  };
+  data_watchdog: {
+    checked_at: string;
+    phase: string;
+    status: string;
+    stale_streams: number;
+    missing_streams: number;
+    streams: { symbol: string; timeframe: string; latest?: string; age_seconds?: number; status: string }[];
+    note: string;
+  };
+  events: { id: number; ts: string; strategy: string; rule: string; severity: string; detail: string; resolved: number }[];
+  decisions: Decision[];
+  reconciliation: { status: string; ts?: string; note?: string; mismatches?: { symbol: string; broker_qty: number; ledger_qty: number }[] };
+  eod_liquidation: { time_et: string; status: string; note: string };
+}
+
+export interface OrderCheckPayload {
+  strategy: string;
+  symbol: string;
+  side: string;
+  qty: number;
+  price: number;
+  idempotency: string;
+  mode: string;
+}
+
+export interface OrderCheck {
+  allowed: boolean;
+  checks: { rule: string; passed: boolean; detail: string; severity: string }[];
+  evaluated_at: string;
+  violations?: { rule: string; passed: boolean; detail: string; severity: string }[];
+}
+
+export interface JournalView {
+  decisions: Decision[];
+  backtest_trades: BacktestTrade[];
+  shadow_trades: Json[];
+  account_checks: { account_id: string; ts: string; passed: number; detail: string }[];
+  paper_orders: ExecutionOrder[];
+  paper_fills: ExecutionFill[];
+  note: string;
+}
+
+export interface ExecutionIntentPayload {
+  strategy: string;
+  symbol: string;
+  side: string;
+  qty: number;
+  price: number;
+  idempotency?: string;
+  order_type?: string;
+  limit_price?: number | null;
+}
+
+export interface ExecutionCheck {
+  rule: string;
+  passed: boolean;
+  detail: string;
+  severity?: string;
+}
+
+export interface ExecutionOrder {
+  id: number;
+  idempotency: string;
+  strategy: string;
+  symbol: string;
+  side: string;
+  qty: number;
+  order_type: string;
+  limit_price: number | null;
+  status: string;
+  broker_order_id: string | null;
+  broker_status: string | null;
+  filled_qty: number;
+  avg_fill_price: number | null;
+  error: string | null;
+  account_id: string | null;
+  submitted_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ExecutionFill {
+  id: number;
+  idempotency: string;
+  broker_order_id: string | null;
+  ts: string;
+  qty: number;
+  price: number;
+  commission: number;
+}
+
+export interface ExecutionPosition {
+  account_id: string;
+  symbol: string;
+  qty: number;
+  avg_price: number;
+  updated_at: string;
+}
+
+export interface ExecutionEvaluation {
+  allowed: boolean;
+  checks: ExecutionCheck[];
+  violations: ExecutionCheck[];
+  evaluated_at: string;
+  reference?: { ts: number | null; close: number | null; age_seconds: number | null; phase: string };
+}
+
+export interface ExecutionProposal {
+  strategy: string;
+  symbol: string;
+  side: string;
+  qty: number;
+  price: number;
+  order_type: string;
+  idempotency: string;
+  reference: Record<string, unknown>;
+}
+
+export interface ExecutionProposalsResult {
+  proposals: ExecutionProposal[];
+  status: string;
+  reason?: string;
+  capital?: number;
+}
+
+export interface ExecutionReconcile {
+  status: string;
+  checked_at: string;
+  mismatches?: { symbol: string; broker_qty: number; ledger_qty: number }[];
+  resolved_orders?: { idempotency: string; status: string; filled_qty: number }[];
+  error?: string | null;
+}
+
+export interface ExecutionStatus {
+  config: {
+    account_id: string;
+    market_id: number;
+    mode: string;
+    adapter: string;
+    automation_enabled: boolean;
+    allow_order_submission: boolean;
+    delivery_enabled: boolean;
+    limits: Record<string, number | string>;
+  };
+  preflight: { passed: boolean; checks: ExecutionCheck[] };
+  scheduler: { status: string; last_tick: string | null; age_seconds?: number; cadence_minutes?: number };
+  orders: ExecutionOrder[];
+  fills: ExecutionFill[];
+  positions: ExecutionPosition[];
+  reconciliation: {
+    ts?: string;
+    status: string;
+    note?: string;
+    mismatches?: { symbol: string; broker_qty: number; ledger_qty: number }[];
+    resolved_orders?: { idempotency: string; status: string; filled_qty: number }[];
+  } | null;
+  recent_decisions: Decision[];
+  note: string;
+}
+
+export interface AgentsView {
+  roster: { name: string; role: string; state: string }[];
+  runs: {
+    id: string;
+    agent: string;
+    role: string;
+    status: string;
+    started_at: string;
+    finished_at: string | null;
+    credits: number | null;
+    summary: string;
+    session_id: string | null;
+    source: string;
+  }[];
+  deployments: Json[];
+  connections: Record<string, string>;
+  scheduling: Record<string, string | number>;
+}
+
+export interface IntelligenceView {
+  news: NewsItem[];
+  watchlist: WatchRow[];
+  community: CommunitySentimentView | null;
+  unusual_activity: VolumeAlert[];
+  confirmations: Confirmation[];
+  shadow: ShadowRun | null;
+  source: IntelligenceSource | null;
+  status: string;
+  note: string;
+}
+
+export interface CommunitySentiment {
+  symbol: string;
+  status: string;
+  posts?: number;
+  positive?: number;
+  negative?: number;
+  neutral?: number;
+  score?: number;
+  samples?: { headline: string; sentiment: number }[];
+  note?: string;
+  error?: string;
+}
+
+export interface CommunitySentimentView {
+  ts: string;
+  symbols: CommunitySentiment[];
+}
+
+export interface NewsItem {
+  id: number;
+  ts: string;
+  symbol: string | null;
+  headline: string;
+  source: string;
+  url: string | null;
+  sentiment: number | null;
+  catalyst: string | null;
+  confidence: number | null;
+  precision?: string;
+  catalysts?: string[];
+  sentiment_terms?: string[];
+}
+
+export interface WatchRow {
+  id: number;
+  strategy: string;
+  symbol: string;
+  reason: string;
+  confidence: number | null;
+  active: number;
+  updated_at: string;
+}
+
+export interface VolumeAlert {
+  symbol: string;
+  ts: number;
+  time_of_day: string;
+  volume: number;
+  median_volume: number;
+  ratio: number;
+  price_change_pct: number | null;
+  direction: "up" | "down";
+}
+
+export interface Confirmation {
+  symbol: string;
+  state: "long" | "short" | "none" | "no_data" | "insufficient_history";
+  ts?: number;
+  session?: string;
+  close?: number;
+  band_upper?: number;
+  band_lower?: number;
+  vwap?: number | null;
+  is_session_close?: boolean;
+  detail?: string;
+}
+
+export interface ShadowTrade {
+  id?: number;
+  symbol: string;
+  side: string;
+  qty: number;
+  entry_ts: number;
+  entry_price: number;
+  exit_ts: number | null;
+  exit_price: number | null;
+  pnl: number | null;
+  fees: number;
+  reason?: string;
+  exit_reason?: string;
+}
+
+export interface ShadowRun {
+  run_id: string;
+  status: string;
+  created_at: string;
+  note: string;
+  metrics: Metrics & { capital?: number; notional_pct?: number; catalyst_window_hours?: number };
+  trades: ShadowTrade[];
+}
+
+export interface IntelligenceSource {
+  ts: string;
+  collection: {
+    status: string;
+    sources?: string[];
+    symbols: number;
+    fetched: number;
+    inserted: number;
+    errors: Record<string, string>;
+    reason?: string | null;
+  };
+  discovery: { status: string; errors: Record<string, string> };
+  shadow_run: string | null;
+}
+
+export interface IntelligenceRefreshResult {
+  collection: {
+    status: string;
+    sources?: string[];
+    symbols: { symbol: string; items: number; inserted: number; skipped_undated: number }[];
+    inserted: number;
+    fetched: number;
+    errors: Record<string, string>;
+    reason?: string;
+  };
+  community: CommunitySentiment[];
+  discovery: {
+    status: string;
+    movers: Record<string, { symbol: string; value: number | null }[]>;
+    errors: Record<string, string>;
+  };
+  watchlist: WatchRow[];
+  shadow: {
+    run_id: string;
+    status: string;
+    metrics: Metrics;
+    per_symbol: Record<string, { status: string; news_items: number; trades: number }>;
+    trades: number;
+    news_items_considered: number;
+  } | null;
+  view: IntelligenceView;
+}
+
+export interface AccountVerifyResult {
+  account_id: string;
+  passed: boolean;
+  checks: { rule: string; passed: boolean; detail: string }[];
+  funds: Record<string, unknown>;
+}
+
+export interface ImportResult {
+  symbol: string;
+  status: string;
+  daily_rows?: number;
+  intraday_rows?: number;
+  error?: string;
+  coverage?: Coverage;
+}

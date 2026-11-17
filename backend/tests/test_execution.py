@@ -1,0 +1,364 @@
+from __future__ import annotations
+
+import threading
+from datetime import datetime, timedelta
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from app import execution, risk
+from app.db import init_db, session
+from app.execution import ExecutionEngine, Intent, MockBroker
+
+NY = ZoneInfo("America/New_York")
+NOW = datetime(2026, 11, 17, 11, 0, tzinfo=NY)  # Tuesday, regular session
+EOD = datetime(2026, 11, 17, 15, 56, tzinfo=NY)
+
+TABLES = (
+    "paper_orders",
+    "execution_fills",
+    "execution_positions",
+    "reconciliation_runs",
+    "decisions",
+    "risk_events",
+    "system_state",
+)
+
+
+def _clear() -> None:
+    init_db()
+    with session() as conn:
+        for table in TABLES:
+            conn.execute(f"DELETE FROM {table}")
+        conn.execute("DELETE FROM bars")
+
+
+@pytest.fixture(autouse=True)
+def clean_state():
+    _clear()
+    yield
+    risk.set_kill_switch(False)
+    _clear()
+
+
+def _seed_bar(symbol: str, now: datetime, close: float) -> None:
+    ts = int((now - timedelta(minutes=5)).timestamp())
+    with session() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO bars(symbol, timeframe, ts, open, high, low, close, volume, turnover, source, ingested_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (symbol, "30m", ts, close, close, close, close, 1000, 0, "test-exec", now.isoformat()),
+        )
+
+
+def _seed_ledger(symbol: str, qty: float, price: float, account_id: str | None = None) -> None:
+    with session() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO execution_positions(account_id, symbol, qty, avg_price, source, updated_at) VALUES (?,?,?,?,?,?)",
+            (account_id or execution.settings.account_id, symbol, qty, price, "broker", NOW.isoformat()),
+        )
+
+
+def _intent(**overrides) -> Intent:
+    values = dict(
+        strategy="A",
+        symbol="SPY",
+        side="buy",
+        qty=10,
+        price=100.0,
+        idempotency=f"test-{uuid4().hex[:8]}",
+        order_type="market",
+    )
+    values.update(overrides)
+    return Intent(**values)
+
+
+def _engine(broker: MockBroker | None = None, *, allow_delivery: bool = True) -> tuple[MockBroker, ExecutionEngine]:
+    broker = broker or MockBroker()
+    return broker, ExecutionEngine(broker, allow_delivery=allow_delivery)
+
+
+def _rules(out: dict) -> dict[str, dict]:
+    return {row["rule"]: row for row in (out.get("evaluation") or {}).get("checks", [])}
+
+
+def _order_row(idempotency: str) -> dict:
+    with session() as conn:
+        row = conn.execute("SELECT * FROM paper_orders WHERE idempotency=?", (idempotency,)).fetchone()
+    return dict(row) if row else {}
+
+
+def test_successful_buy_fills_and_updates_ledger() -> None:
+    _seed_bar("SPY", NOW, 100.0)
+    broker, engine = _engine()
+    out = engine.submit(_intent(), now=NOW)
+
+    assert out["status"] == "filled"
+    assert out["order"]["broker_order_id"].startswith("MOCK-")
+    assert out["order"]["filled_qty"] == pytest.approx(10)
+    assert out["order"]["avg_fill_price"] == pytest.approx(100)
+    ledger = execution._ledger_positions(engine.account_id)
+    assert ledger["SPY"]["qty"] == pytest.approx(10)
+    assert broker.cash_balance == pytest.approx(99_000)
+    assert len(broker.orders) == 1
+    with session() as conn:
+        fills = conn.execute("SELECT COUNT(*) FROM execution_fills").fetchone()[0]
+    assert fills == 1
+
+
+def test_successful_sell_closes_position() -> None:
+    _seed_bar("SPY", NOW, 100.0)
+    broker, engine = _engine()
+    entry = _intent(qty=10)
+    assert engine.submit(entry, now=NOW)["status"] == "filled"
+
+    exit_intent = _intent(side="sell", qty=10, idempotency=f"exit-{entry.idempotency}")
+    out = engine.submit(exit_intent, now=NOW)
+    assert out["status"] == "filled"
+    assert execution._ledger_positions(engine.account_id) == {}
+    assert broker.positions() == {}
+    assert broker.cash_balance == pytest.approx(100_000)
+
+
+def test_insufficient_cash_is_blocked() -> None:
+    _seed_bar("SPY", NOW, 100.0)
+    broker, engine = _engine(MockBroker(cash=500.0))
+    out = engine.submit(_intent(qty=10), now=NOW)
+
+    assert out["status"] == "blocked"
+    assert _rules(out)["buying_power"]["passed"] is False
+    assert broker.orders == []
+    assert _order_row(out["order"]["idempotency"])["status"] == "blocked"
+
+
+def test_concentration_cap_blocks_oversized_order() -> None:
+    _seed_bar("SPY", NOW, 100.0)
+    broker, engine = _engine()
+    out = engine.submit(_intent(qty=450), now=NOW)  # 45% of equity
+
+    assert out["status"] == "blocked"
+    rules = _rules(out)
+    assert rules["execution_symbol_budget"]["passed"] is False
+    assert rules["symbol_weight"]["passed"] is False
+    assert broker.orders == []
+
+
+def test_duplicate_idempotency_never_resubmits() -> None:
+    _seed_bar("SPY", NOW, 100.0)
+    broker, engine = _engine()
+    intent = _intent()
+    assert engine.submit(intent, now=NOW)["status"] == "filled"
+    second = engine.submit(intent, now=NOW)
+
+    assert second["status"] == "duplicate"
+    assert len(broker.orders) == 1
+    with session() as conn:
+        count = conn.execute("SELECT COUNT(*) FROM paper_orders").fetchone()[0]
+    assert count == 1
+
+
+def test_rejected_order_is_recorded_without_position() -> None:
+    _seed_bar("SPY", NOW, 100.0)
+    broker, engine = _engine(MockBroker(outcome="rejected"))
+    out = engine.submit(_intent(), now=NOW)
+
+    assert out["status"] == "rejected"
+    assert out["order"]["error"] == "simulated rejection"
+    assert execution._ledger_positions(engine.account_id) == {}
+    with session() as conn:
+        events = conn.execute("SELECT rule FROM risk_events WHERE rule='order_rejected'").fetchall()
+    assert len(events) == 1
+
+
+def test_partial_fill_only_books_filled_quantity() -> None:
+    _seed_bar("SPY", NOW, 100.0)
+    broker, engine = _engine(MockBroker(outcome="partial"))
+    out = engine.submit(_intent(qty=10), now=NOW)
+
+    assert out["status"] == "partially_filled"
+    assert out["order"]["filled_qty"] == pytest.approx(5)
+    assert execution._ledger_positions(engine.account_id)["SPY"]["qty"] == pytest.approx(5)
+
+
+def test_timeout_after_accept_is_resolved_by_reconciliation_without_resubmission() -> None:
+    _seed_bar("SPY", NOW, 100.0)
+    broker, engine = _engine(MockBroker(outcome="timeout"))
+    out = engine.submit(_intent(), now=NOW)
+
+    assert out["status"] == "unknown"
+    assert out["order"]["error"]
+    assert len(broker.orders) == 1
+
+    recon = engine.reconcile(now=NOW)
+    assert [row["status"] for row in recon["resolved_orders"]] == ["filled"]
+    assert recon["status"] == "match"
+    assert execution._ledger_positions(engine.account_id)["SPY"]["qty"] == pytest.approx(10)
+    assert _order_row(out["order"]["idempotency"])["status"] == "filled"
+    assert len(broker.orders) == 1  # never resubmitted
+
+
+def test_simultaneous_orders_cannot_breach_symbol_budget() -> None:
+    _seed_bar("SPY", NOW, 100.0)
+    broker, engine = _engine()
+    results: list[dict] = []
+    barrier = threading.Barrier(2)
+
+    def run() -> None:
+        intent = _intent(qty=300)  # 30% each; both would total 60%
+        barrier.wait()
+        results.append(engine.submit(intent, now=NOW))
+
+    threads = [threading.Thread(target=run) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+
+    statuses = sorted(row["status"] for row in results)
+    assert statuses == ["blocked", "filled"]
+    assert len(broker.orders) == 1
+
+
+def test_stale_or_missing_data_blocks_entry() -> None:
+    _seed_bar("SPY", NOW, 90.0)  # order priced at 100 is >1% away from last close
+    broker, engine = _engine()
+    out = engine.submit(_intent(), now=NOW)
+    assert out["status"] == "blocked"
+    assert _rules(out)["stale_price"]["passed"] is False
+
+    with session() as conn:
+        conn.execute("DELETE FROM bars")
+    no_data = engine.evaluate(_intent(), now=NOW)
+    assert no_data["allowed"] is False
+    rules = {row["rule"]: row for row in no_data["checks"]}
+    assert rules["data_freshness"]["passed"] is False
+
+
+def test_eod_liquidation_flattens_and_never_flips() -> None:
+    _seed_bar("SPY", EOD, 101.0)
+    broker = MockBroker(positions={"SPY": 10})
+    engine = ExecutionEngine(broker, allow_delivery=True)
+    _seed_ledger("SPY", 10, 100.0)
+
+    result = engine.flatten_eod(now=EOD)
+
+    assert [row["symbol"] for row in result["results"]] == ["SPY"]
+    row = result["results"][0]
+    assert row["submit"] == "filled"
+    assert row["flipped"] is False
+    assert row["remaining"] == 0
+    assert broker.positions() == {}
+    order = broker.orders[0]
+    assert order["filled_qty"] == pytest.approx(10)
+
+
+def test_eod_liquidation_blocks_new_entry_in_window() -> None:
+    _seed_bar("SPY", EOD, 100.0)
+    broker, engine = _engine()
+    out = engine.submit(_intent(), now=EOD)
+    assert out["status"] == "blocked"
+    assert _rules(out)["eod_entries"]["passed"] is False
+    assert broker.orders == []
+
+
+def test_account_mismatch_and_wrong_account_type_block() -> None:
+    _seed_bar("SPY", NOW, 100.0)
+    for broker in (
+        MockBroker(account_id="5825014"),
+        MockBroker(account_type=1),
+        MockBroker(title="US futures paper"),
+        MockBroker(account_id="5825020"),
+    ):
+        engine = ExecutionEngine(broker, allow_delivery=True)
+        out = engine.submit(_intent(), now=NOW)
+        assert out["status"] == "blocked", broker.account_id
+        assert broker.orders == []
+
+
+def test_missing_trading_permission_blocks() -> None:
+    _seed_bar("SPY", NOW, 100.0)
+    broker, engine = _engine(MockBroker(permissions="read"))
+    out = engine.submit(_intent(), now=NOW)
+    assert out["status"] == "blocked"
+    assert _rules(out)["trading_permission"]["passed"] is False
+    assert broker.orders == []
+
+
+def test_delivery_disabled_records_intent_but_sends_nothing() -> None:
+    _seed_bar("SPY", NOW, 100.0)
+    broker, engine = _engine(allow_delivery=False)
+    out = engine.submit(_intent(), now=NOW)
+
+    assert out["status"] == "blocked_disabled"
+    assert out["evaluation"]["allowed"] is True
+    assert broker.orders == []
+
+
+def test_kill_switch_blocks_entry_but_allows_liquidation() -> None:
+    _seed_bar("SPY", NOW, 100.0)
+    broker = MockBroker(positions={"SPY": 10})
+    engine = ExecutionEngine(broker, allow_delivery=True)
+    _seed_ledger("SPY", 10, 100.0)
+    risk.set_kill_switch(True, "test")
+
+    entry = engine.submit(_intent(), now=NOW)
+    assert entry["status"] == "blocked"
+    assert _rules(entry)["kill_switch"]["passed"] is False
+
+    exit_intent = _intent(side="sell", qty=10, idempotency="kill-switch-exit")
+    out = engine.submit(exit_intent, now=NOW)
+    assert out["status"] == "filled"
+    assert broker.positions() == {}
+
+
+def test_short_entry_requires_verified_capacity() -> None:
+    _seed_bar("SPY", NOW, 100.0)
+    broker, engine = _engine(MockBroker(short_capacity=100.0))
+    out = engine.submit(_intent(side="sell", qty=50), now=NOW)
+    assert out["status"] == "filled"
+    assert execution._ledger_positions(engine.account_id)["SPY"]["qty"] == pytest.approx(-50)
+
+    blocked_broker, blocked_engine = _engine(MockBroker(short_capacity=None))
+    out = blocked_engine.submit(_intent(side="sell", qty=10), now=NOW)
+    assert out["status"] == "blocked"
+    assert _rules(out)["short_capacity"]["passed"] is False
+
+
+def test_missed_scheduler_heartbeat_blocks_automated_entries() -> None:
+    _seed_bar("SPY", NOW, 100.0)
+    _, engine = _engine()
+    stale = engine.evaluate(_intent(), now=NOW, require_heartbeat=True)
+    assert stale["allowed"] is False
+    assert {row["rule"] for row in stale["violations"]} == {"scheduler_heartbeat"}
+
+    execution.heartbeat(NOW - timedelta(minutes=5))
+    fresh = engine.evaluate(_intent(), now=NOW, require_heartbeat=True)
+    assert fresh["allowed"] is True
+
+
+def test_reconcile_detects_unmanaged_broker_position() -> None:
+    broker, engine = _engine(MockBroker(positions={"QQQ": 3}))
+    recon = engine.reconcile(now=NOW)
+    assert recon["status"] == "mismatch"
+    assert recon["mismatches"][0]["symbol"] == "QQQ"
+    with session() as conn:
+        row = conn.execute("SELECT status FROM reconciliation_runs ORDER BY id DESC LIMIT 1").fetchone()
+    assert row["status"] == "mismatch"
+
+
+def test_ticket_broker_reports_missing_agent_state_instead_of_guessing() -> None:
+    _, engine = _engine()
+    engine.broker = execution.McpTicketBroker()
+    preflight = engine.preflight()
+    assert preflight["passed"] is False
+    rules = {row["rule"]: row for row in preflight["checks"]}
+    assert rules["broker_reachable"]["passed"] is False
+
+    execution.record_agent_state(
+        account={"ok": True, "account_id": execution.settings.account_id, "market": 100, "account_type": 2, "title": execution.COMPETITION_TITLE, "permissions": "trade"},
+        cash={"ok": True, "cash": 100_000.0, "total_asset": 100_000.0, "buying_power": 200_000.0},
+        positions={},
+        short_capacity={"SPY": 225.0},
+    )
+    assert engine.preflight()["passed"] is True

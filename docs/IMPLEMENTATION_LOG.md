@@ -1,0 +1,359 @@
+# Implementation log
+
+## 2026-11-17
+
+### Built
+
+- Repository scaffold: `backend/`, `frontend/`, `config/trading.json`, `reference/`, `docs/`, `data/`.
+- Backend modules: config, SQLite schema (WAL), guarded moomoo CLI wrapper, history-kline importer with paging, metrics,
+  Strategy A features + event-driven backtest, run persistence, deterministic risk engine, account verification, FastAPI API.
+- Frontend: React 18 + Vite + TypeScript, dark desk UI with Overview, Strategies, Market Intelligence, Agent Operations,
+  Risk Center and Trade Journal. Hash routing, live UTC/ET clock, status chips, equity chart, run/trade inspection,
+  fail-closed order simulator, kill-switch control.
+- Docs: README, AGENTS.md, strategy methodology, risk policy, this log.
+
+### Fixed during build
+
+- `_session_frame` called `.date` on a Series; now uses `.dt.date`/`.dt.strftime` (caught by tests).
+- Windows npm shim: Python could not launch extension-less `moomoo`; added `_resolve_binary()` using `shutil.which`
+  (resolves `moomoo.CMD`).
+- Health endpoint 500'd when the CLI was unavailable; now returns a degraded payload with the error.
+- Risk `duplicate_order` detail claimed "already active" even when the key was new; detail is now conditional.
+- Frontend: `${}` inside a quoted JSX className, missing `strategy` in the order-check payload, `unknown` metric type.
+
+### Tested successfully
+
+- `python -m pytest tests -q` → **12 passed**:
+  - CLI guard rejects order/cancel/trade verbs and empty commands.
+  - Bar parser handles moomoo envelopes, string and epoch timestamps, and ignores garbage.
+  - σ never changes when the current session's prices are altered (no lookahead).
+  - Gap-adjusted band formula verified row by row.
+  - Backtest stays flat at every session close; sizing never exceeds prior equity; long-only never shorts.
+  - API config is paper-only with routing disabled; unimplemented strategies are labelled; universe enforcement; fail-closed
+    risk denial for live mode and missing data.
+- `npx tsc -b` clean; Vite dev server serves all six pages; screenshots at 1500 px reviewed in a real browser.
+- Live risk evaluation: a live-mode SPY buy was denied on mode, execution gate, missing data and unknown equity; decision and
+  9 critical events were persisted.
+- Data import attempted: CLI returned `authentication required: no stored token` per symbol; surfaced verbatim, no data
+  written.
+
+### Blocked (at build time)
+
+- Local moomoo OAuth login. `moomoo auth login` prints an approval URL; attempts expired before approval. *(Resolved
+  later the same day; see the session-2 section below.)*
+- Official skill installation. Investigation of `MoomooOpen/moomoo-agent-hub` at pinned revision
+  `ec092d2b4c21868ae285f65d9b30f7adb44f860e` found 11 skills. Safe subset for this desk: `moomoo-quote`,
+  `moomoo-news-search`, `moomoo-stock-digest`, `moomoo-comment-sentiment`, `moomoo-sim-trading`, and the three
+  `moomoo-unusual-*` skills. Excluded: `moomoo-trading`, `moomoo-crypto`, `moomoo-grid-strategy`. The installer is a
+  wildcard-capable external package; the execution classifier blocked installation until the user explicitly names the
+  source repository. No skills were installed.
+
+## Session 2 — OAuth, real market data, first real Strategy A matrix
+
+### Data pipeline fixes
+
+- **Parser read the wrong time field.** moomoo `history-kline` rows carry `time_key` (ms epoch) and `date`
+  (YYYYMMDD). `_FIELD_ALIASES["time"]` listed `date` but not `time_key`, so the parser fell back to the date int, which
+  fails the epoch heuristic, and every bar was silently dropped (the first import wrote 0 rows). `time_key` /
+  `time_key_ms` now rank first, and a bare YYYYMMDD int is still accepted as a fallback.
+- **Daily bars are labelled at the session close.** moomoo stamps daily bars at 00:00 New York; the importer now
+  re-labels them 16:00 New York so daily and 30-minute frames share one session definition.
+- **30-minute bars are stamped at bar end.** A session is 13 bars labelled 10:00 → 16:00. The 10:00 bar's open is the
+  09:30 open and the 16:00 bar's close is the official close; verified against the daily frame for SPY on 2026-11-16
+  (open 749.66, close 739.95 in both frames).
+- **Partial sessions are excluded.** moomoo history contains half days (Nov 28, Dec 24) and days with missing bars
+  (12 of 290 sessions in the SPY sample, e.g. 2026-03-04 only carries 13:30–16:00). Bands and session-open sizing
+  assume a full session, so `build_features` keeps only full 13-bar sessions, plus a newest session that started at the
+  open (live/in-progress day). Dropped sessions are reported in run diagnostics (`partial_sessions`,
+  `partial_bars_dropped`).
+- **Health reported the wrong login state.** The CLI returns `token.status = "logged in"`; the health check compared
+  against `"logged_in"` and always said offline. Status is now normalized before comparison.
+
+### Imported data (real, quote-only OAuth)
+
+| Symbol | 1d bars | 30m bars | 30m range (UTC) | Full sessions |
+| --- | --- | --- | --- | --- |
+| SPY | 370 | 3,700 | 2025-09-11 → 2026-11-16 | 278 of 290 |
+| QQQ | 370 | 3,700 | 2025-09-11 → 2026-11-16 | 278 of 290 |
+| IWM | 370 | 3,700 | 2025-09-11 → 2026-11-16 | 278 of 290 |
+
+### Strategy A matrix (real data, no leverage, paper costs)
+
+Window: the first σ-ready session to 2026-11-16; 264 traded sessions. Buy & hold is fee-free over the identical window.
+
+| Symbol | Mode | Total return | CAGR | Sharpe | Max DD | Hit | PF | Trades | Exposure | Buy & hold |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| SPY | long_short | +1.65% | +1.58% | 0.29 | −4.53% | 38% | 1.06 | 260 | 28% | +10.57% |
+| QQQ | long_short | +6.23% | +5.94% | 0.73 | −5.53% | 40% | 1.14 | 268 | 27% | +9.25% |
+| IWM | long_short | +5.33% | +5.08% | 0.64 | −10.51% | 35% | 1.12 | 266 | 28% | +11.85% |
+| SPY | long_only | −1.48% | −1.42% | −0.42 | −2.26% | 39% | 0.89 | 119 | 15% | +10.57% |
+| QQQ | long_only | −0.27% | −0.26% | −0.03 | −4.76% | 38% | 0.99 | 122 | 14% | +9.25% |
+| IWM | long_only | −0.81% | −0.77% | −0.13 | −6.44% | 38% | 0.96 | 125 | 14% | +11.85% |
+
+Honest read: in this 14-month sample the strategy trades about one round trip per session, is in the market only
+13–28% of bars, and **underperforms fee-free buy & hold on every symbol**. QQQ is the best of the six runs, which
+matches the paper's preference, but the gap to buy & hold is too large to call this a primary paper candidate on this
+sample. The paper's headline performance comes from a longer 2016–2023 sample that includes high-trend intraday
+regimes; no leverage or volatility targeting is used here. Publishing these results is required by Working Rule 8 —
+nothing is adjusted or cherry-picked.
+
+### Tested successfully (session 2)
+
+- `python -m pytest tests -q` → **16 passed**, including new regression tests: real `kline_list`/`time_key` payload,
+  daily close labelling, YYYYMMDD fallback, and partial-session exclusion.
+- Real import through `POST /api/data/import`: 370 daily + 3,700 30m bars per symbol, all `status = ok`.
+- Session alignment spot checks: 13 bars per session, 10:00–16:00 labels, 30m close equals daily close (739.95).
+- `POST /api/backtests/run` persists all six runs (trades, equity, signals) in SQLite; dashboard reads them back.
+- Execution gate still `dry_run`, `allow_order_submission = false`, moomoo login quote-only (`trade: false`).
+
+### Account verification (read-only)
+
+`POST /api/account/verify` on 5829922: **4 of 5 structural checks pass** (configured, visible in the sim account list,
+recognized competition account, not the legacy 5825020). The funds query fails closed with
+`PERMISSION_DENIED / HTTP 403` because the CLI token only carries `quote:read`, `quote:write`
+(`permissions.trade = false`). No funds snapshot exists, so the dashboard shows "no account snapshot yet" rather than
+estimated numbers. Reading funds requires a broader OAuth scope (trade-related); that is a user decision and has **not**
+been requested or granted. `funds_snapshot()` was hardened to select the record whose `acc_id` matches the configured
+account and to leave `total_asset` empty when no tagged record matches.
+
+### Run journal hygiene
+
+Earlier dev-iteration backtests (computed before the partial-session filter) remain in `backtest_runs`. They are
+distinguishable by the absence of `diagnostics.partial_sessions`, and by returns of +0.73% (SPY) instead of +1.65%.
+An attempted scoped delete was blocked by the execution classifier, so they were left in place; the six runs above are
+the current, documented results.
+
+### UI verification
+
+Headless Chrome at 1500 px: Overview shows coverage READY for all six series, the real σ/band snapshot (SPY close
+739.95, band 744.04–760.03, implied **flat** because the session is closed), and strategy cards now include a Mode
+column. The Strategies page renders the real run list, equity curve and trade table.
+
+### Open decisions / next actions
+
+1. Strategy A selection is now evidence-based: QQQ long_short (+6.2%, Sharpe 0.73) leads, but all modes trail buy &
+   hold. Decide whether A stays the primary paper candidate or becomes a shadow strategy while a longer history
+   (more sessions, 1m VWAP) is imported.
+2. Backfill more history if the API allows (paging beyond 10 pages) to widen the sample, and optionally 1-minute bars
+   for exact VWAP.
+3. Account funds snapshot: blocked on OAuth scope (quote-only). Ask the user before requesting a broader scope; until
+   then account equity stays blank by design.
+4. Strategy B shadow plumbing (news may inform, never trigger trades).
+5. Approve the explicit skill install command if desired:
+   `npx skills add MoomooOpen/moomoo-agent-hub#ec092d2b4c21868ae285f65d9b30f7adb44f860e -a qoder -s '<skills>' -y`
+   with an explicit list, never `*`.
+
+## Session 3 — Strategy A validation, Strategy B, Strategy C
+
+### Strategy A validation (no parameter tuning)
+
+- Engine v2 (partial-session filter, gap-adjusted 30m bands, VWAP trailing stop, $0.0035/sh + $0.001/sh costs) reran the
+  full matrix. Same results as v1 on clean sessions: SPY +1.65%, QQQ +6.23%, IWM +5.33% (long_short).
+- Long-only is negative on all three symbols (SPY −1.48%, QQQ −0.27%, IWM −0.81%). The short leg carries the edge here.
+- Equal-capital portfolio: **+4.40%, Sharpe 0.68, max DD −4.18%** vs buy & hold +10.56% and matched risk +3.20%.
+  Matched risk = fee-free buy & hold scaled to the strategy's mean bar exposure; cash (0%) is the third benchmark.
+- 1-minute VWAP comparison (`POST /api/validation/vwap`): endpoint and UI state implemented; blocked with 409 because
+  there are no 1-minute bars and the CLI is logged out, so it cannot fetch them. Runs will be tagged `validation` and
+  kept out of comparison tables.
+- Legacy handling: v1 runs stay in SQLite, are flagged `legacy` with a reason, are excluded from all summaries, and are
+  shown with an amber badge in the runs table. 18 A runs are legacy; current runs are marked `CURRENT`.
+- Short selling on 5829922: structural checks pass, but permission/funds reads return 403 while logged out and no
+  short-locate flag is exposed. Reported as **unconfirmed**, not assumed.
+
+### Strategy B — AI News Hunter (shadow only)
+
+- `backend/app/news_hunter.py`: deterministic catalyst classifier (earnings/guidance/analyst/M&A/regulatory/product/
+  capital/macro), sentiment from positive/negative term counts, dynamic discovery from moomoo volume/gainers/losers
+  ranks, watchlist with 5-day TTL and confidence ≥ 0.50, time-of-day cumulative volume alerts (≥ 2× prior 20-session
+  median at the same bar index), price confirmation on stored 30m bars.
+- Shadow replay: catalyst within 72h of a Strategy A breakout gates the entry at the next bar open ± slippage; own
+  `shadow_runs`/`shadow_trades` ledger, 20% notional per symbol, trailing stop, forced flat at close. No order code.
+- UI: Market Intelligence page (news feed with source links and timestamp precision, watchlist, confirmations, volume
+  alerts, shadow ledger, source status) plus a Strategy B tab. With no live feed it renders empty states that say why.
+- Tests: 8 in `backend/tests/test_news_hunter.py`, including next-open fill accounting and a no-lookahead test where
+  news stamped after the signal close cannot gate an entry.
+
+### Strategy C — Enhanced momentum (shadow research)
+
+- `backend/app/enhanced_momentum.py`: time-of-day relative volume ≥ 1.5×, 60-session volatility-rank percentile ≥ 0.60,
+  and breadth gates (≥ 66% of universe above VWAP for longs, ≤ 34% for shorts). Bands/VWAP/exits reused from A.
+- Fixed pre-registered defaults, not tuned. Results: SPY +2.60% (14 trades), QQQ +2.27% (17), IWM +1.93% (11); all trail
+  buy & hold. Gates cut exposure to ~2%, so matched risk is low — the strategy is effectively flat most of the time.
+- Own runs, signals and performance; nothing promoted to paper.
+
+### Dashboard
+
+- Strategy comparison card: A per-symbol + portfolio rows (backtest class), C rows (backtest class), B shadow row
+  (shadow class), with buy & hold where defined and legacy/validation/current state badges.
+- Strategy tabs deep-linkable (`#/strategies?tab=B|C`); tab state survives reloads of the hash.
+- All pages kept operational during development.
+
+### Tests / verification
+
+- `python -m pytest tests -q` → 29 passed; `npx tsc -b` clean.
+- Headless Chrome at 1500 px verified: comparison table incl. A buy & hold and portfolio, Strategy C tab (snapshot,
+  gates, runs) and Strategy B tab (shadow ledger empty state, guardrails). Screenshots in `.shots/`.
+
+### Remaining blockers
+
+1. OAuth login (quote scope) — blocks live news, discovery, 1-minute import, VWAP validation, and funds snapshot.
+2. Short-selling capability on 5829922 — unconfirmed; needs a broader token or a user-supplied broker confirmation.
+3. Official moomoo news/digest/sentiment skills — not installed; explicit non-wildcard command awaiting approval.
+4. Execution lifecycle tests (reconciliation, duplicate prevention, watchdog, forced close) — dry-run only until the
+   user authorizes anything beyond that.
+
+## Session 4 — Official skill feeds without OAuth (2026-11-17)
+
+Constraint re-confirmed: the workshop deck asks for **Market Data + Watchlists only**; Accounts & Orders and Trade
+Execution stay unchecked. The pending broad-scope CLI login (`quote trade accid:*`) was cancelled — nothing was granted.
+
+### What actually needs OAuth, and what does not
+
+| Capability | Transport | OAuth needed? | Status |
+| --- | --- | --- | --- |
+| Quotes, news by symbol | moomoo MCP connector (read-only) | No (connector) | Working |
+| News search (`moomoo-news-search`) | `POST/GET ai-news-search.moomoo.com/news_search` | No | Live in Strategy B |
+| Comment sentiment (`moomoo-comment-sentiment`) | `ai-news-search.moomoo.com/stock_feed` | No | Live on Intelligence page |
+| Unusual flows / derivatives / signals (`moomoo-unusual-*`) | `moomoo` CLI (`moomoo unusual …`) | Yes (CLI token) | CLI logged out — not connected |
+| 1-minute bars, account funds | `moomoo` CLI | Yes (CLI token) | Blocked |
+
+So the deck's "market data only" setup is sufficient for strategies A–C as implemented: quotes come from the MCP
+connector and bars from the importer cache; news and sentiment from the skills' public HTTP endpoints.
+
+### Integration details
+
+- `backend/app/news_hunter.py`: `fetch_skill_news()` (UA `moomoo-news-search/0.0.2 (Skill)`) and
+  `fetch_community_sentiment()` (UA `moomoo-comment-sentiment/0.0.4 (Skill)`), both plain `urllib`, 12 s timeout,
+  no credentials, no account reads. `collect_news()` prefers the HTTP skill and only falls back to CLI news when the
+  CLI is logged in.
+- `publish_time` arrives as epoch **seconds in a string**; `_coerce_news_ts` coerces numeric strings.
+- `/stock_feed` recognises keyword forms inconsistently (`SPY.US` sometimes 1004 "unknown security"); the fetcher now
+  tries `SYM.US`, `SYM`, `US.SYM` in order. IWM has no community feed at all — rendered as "Feed unavailable" with the
+  raw provider message, not as zero sentiment.
+- Feed text is clean HTML with `<nnstock>` tags; some posts arrive double-encoded (UTF-8 read as cp1252). `_clean_html`
+  now unescapes entities and repairs the mojibake when the pattern matches; lone surrogates are dropped.
+- Community sentiment is deterministic lexicon scoring of public posts, stored in `system_state` key
+  `intelligence.sentiment`, surfaced as `community` in `/api/intelligence`. It is context only and never gates a trade.
+- Refresh result carries `collection.sources` (`news-search HTTP`, `moomoo CLI`) so the UI states provenance.
+
+Verified 2026-11-17: refresh collected 60 headlines from `news-search HTTP` (0 new — all deduplicated), community feeds
+SPY 20 posts / QQQ 20 posts / IWM unavailable. No catalyst headline in the 72 h window (macro/political only), so the
+Strategy B watchlist is legitimately empty; no shadow trades were fabricated.
+
+### Install path for the official skills (when the user approves)
+
+Explicit, per-skill, read-only only — never the wildcard from the hub README:
+
+```
+npx skills add MoomooOpen/moomoo-agent-hub#<pinned-rev> -a qoder -s moomoo-news-search -s moomoo-comment-sentiment
+```
+
+`moomoo-unusual-*` additionally needs the CLI token; installing them grants nothing by itself, but their data path stays
+offline until a quote-only re-login happens. `moomoo-trading`, `moomoo-crypto`, `moomoo-grid-strategy` are excluded.
+
+### Tests
+
+- `python -m pytest tests -q` → 34 passed (new: news payload parsing, code!=0 error path, feed keyword fallback,
+  sentiment aggregation, entity/mojibake cleaning).
+- `npx tsc -b` clean; headless Chrome 1500 px screenshot `.shots/intel-community-2.png` shows live sentiment, source
+  badges and the honest IWM empty state.
+
+### Competition guardrails (same session)
+
+- `risk.LIMITS` now carries the deck's hard caps: `max_orders_per_day = 200`, `max_open_positions = 100`.
+- `evaluate()` denies with `order_rate_limit` when the day's order count is unknown (`None` fails closed) or at the cap,
+  and with `open_position_limit` when the intent would open a 101st name. Adds to an existing name do not trip the
+  position cap.
+- `/api/risk/check-order` counts today's `paper_orders` since New York midnight and passes the count into
+  `MarketContext.orders_today`. With routing absent the count stays 0 — the ledger is the only source and no order is
+  ever submitted.
+- `tests/test_risk.py`: 199 allowed / 200 denied, unknown count denied, 100-position boundary blocks a new symbol but
+  allows an add-on. Risk Center renders both caps. 38 tests pass.
+
+### Execution dry-run additions
+
+- `backend/app/watchdog.py`: read-only freshness watchdog over the local bar cache. 30-minute streams are judged only
+  during regular hours (pre-open/closed markets are not flagged), limit 45 min; missing streams are counted separately.
+  Exposed as `data_watchdog` on `/api/risk` and rendered on Risk Center.
+- Forced-close window (`risk.eod_liquidation_due`) now unit-tested: 15:56 ET inside, 15:40/16:11/weekends/out of
+  positions outside. Backtests and the shadow replay remain flat into every close; live liquidation stays disabled.
+- Reconciliation still reports `not_run` with the reason "no paper orders exist" — nothing is fabricated.
+- `tests/test_watchdog.py` (empty cache, stale during RTH, fresh, closed-market exemption) and forced-close cases.
+  43 tests pass.
+
+### Still open
+
+1. Quote-only CLI re-login (user decision) — unlocks 1-minute VWAP validation, unusual-activity skills, funds snapshot.
+2. Paper order routing and broker reconciliation — intentionally absent until explicitly authorized.
+
+## Session 5 — Gated paper execution engine (2026-11-17)
+
+Scope: implement and test the paper execution system **with mocks only**. No order was submitted, no automation was enabled,
+no OAuth scope was requested. `config/trading.json` still has `allow_order_submission: false`, `automation_enabled: false`,
+`mode: dry_run`.
+
+### Capability verification (read-only MCP, no orders)
+
+| Question | Evidence | Answer |
+| --- | --- | --- |
+| Do the existing tools support simulated orders? | Qoder MCP `moomoo` server exposes `sim_trade_input_order`, `sim_trade_max_buy_sell`, `sim_trade_position_list`, order history and cancel | Yes, through the existing connector; no new OAuth needed |
+| Is 5829922 the right account? | `sim_trade_account_list`: title "Moomoo x Qoder AI Paper Trading Agent Challenge", `acc_type` 2 (paper), market 100 (US) | Verified |
+| Is 5825020 different? | Same list: `acc_type` 1, US margin practice | Yes — engine hard-rejects it |
+| Cash / buying power | `sim_trade_cash_info`: total_asset 100,000, cash 100,000, `max_power_long` 200,000 | Margin 2× is available; the engine enforces cash-only and no leverage itself |
+| Short selling | `sim_trade_max_buy_sell` (acc 5829922, US.SPY, market order): `max_sell_short_qty 225`, cash buy 112, margin buy 225 | Supported; entries require a verified short capacity |
+| Could the backend place orders? | The MCP connector belongs to the Qoder agent, the moomoo CLI is logged out | No — the backend cannot reach MCP, hence the ticket design |
+
+### Engine (`backend/app/execution.py`)
+
+- Broker abstraction (`MockBroker` for tests, `McpTicketBroker` in production). The ticket broker never sends anything: when
+  delivery is enabled it emits an approved payload that a Qoder agent must execute via `sim_trade_input_order` and report back
+  (`POST /api/execution/report`). Until the agent reports verified account state (`POST /api/execution/agent-state`), every
+  preflight fails closed.
+- Preflight: configured account, not 5825020, market 100, broker reachable, identity match, account type 2, challenge title,
+  trading permission, positive equity.
+- Deterministic evaluation: `risk.evaluate` (failure list unchanged) plus engine checks — stale price vs last 30m close
+  (>1% rejected), 38% per-symbol budget, cash + 1% buffer for buys, verified short capacity for new shorts, EOD entry block
+  (15:55 ET), optional scheduler heartbeat, duplicate idempotency.
+- Submission path: process-wide lock + per-symbol lock → persistent idempotency (row insert with UNIQUE) → evaluate → store
+  status (`blocked`, `blocked_disabled`, `pending`) → broker call → `filled` / `partially_filled` / `submitted` / `rejected` /
+  `failed` / `unknown`. `unknown` (timeout after acceptance) is never resubmitted; reconciliation resolves it by broker id or
+  ticket text and books the delta.
+- Ledger: `execution_positions` (engine book) is updated from fills; `execution_fills` stores each reported fill with broker id.
+  Reconciliation compares broker vs engine book, reports mismatches (never auto-heals), and records `reconciliation_runs`.
+- EOD flatten: closes the broker-reported book only, quantity capped at `floor(abs(qty))`, so it can never flip a position;
+  a flip would raise a critical `flatten_overshoot` event.
+- Scheduler: `heartbeat()` stored in `system_state`; automated entries can require a fresh tick; missed ticks block entries.
+- Risk semantics fix (no cap changed): kill switch, daily-loss cutoff, drawdown halt and the EOD window now block only
+  exposure-**increasing** orders. Previously they also trapped exits, which would have made EOD liquidation impossible after a
+  halt. Caps and thresholds are untouched; four new tests pin the exit carve-out.
+
+### API and dashboard
+
+- New endpoints: `GET /api/execution`, `GET /api/execution/health`, `POST /api/execution/proposals|evaluate|submit|reconcile|
+  flatten|heartbeat|agent-state|report`. `/api/journal` now serves real paper orders and fills; `/api/risk` serves the latest
+  reconciliation and honest EOD status.
+- New **Execution Desk** page: trading gate, account/permission checks, scheduler & watchdog, reconciliation, Strategy A
+  proposals with read-only evaluation, paper orders, fills, ledger positions, recent decisions. Delivery-disabled state is
+  explicit ("no ticket is dispatchable and no order is sent"). Journal's Paper tab renders orders + fills.
+- Browser-verified (headless Chrome, `data/exec-page.png`): preflight shows 6 failing checks with the reason "No agent-reported
+  paper account state yet", 0 orders, 0 fills, "Delivery disabled".
+
+### Tests — 71 passed
+
+`test_execution.py` (20): successful buy/sell, insufficient cash, concentration, duplicate prevention, rejection, partial fill,
+timeout-after-accept resolved by reconciliation without resubmission, simultaneous orders cannot breach the symbol budget,
+stale/missing data, EOD flatten without flip, EOD entry block, account mismatch / wrong type / forbidden 5825020, missing
+trading permission, delivery-disabled no-op, kill switch blocks entry but allows liquidation, short entry capacity, missed
+heartbeat, unmanaged broker position detected, ticket broker fail-closed then green after verified agent state.
+`test_execution_api.py` (8): status fail-closed, agent-state 409 for 5825020, preflight green after verified state, delivery
+gate blocks even with green preflight, unknown ticket 404, ticket report updates order/ledger, empty flatten, journal separation.
+Full suite: **71 passed**; `npx tsc -b` clean.
+
+### Still open / blockers
+
+1. No order has been submitted. Enabling `automation_enabled` + `allow_order_submission` requires explicit written approval and
+   a deployed execution agent that can call the `sim_trade_*` tools.
+2. The practice account for a future real simulated-order lifecycle test is **5825020** (named by the user for that purpose
+   only); it was not contacted during this task.
+3. Cloud cron minimum is 60 minutes; the 30-minute cadence and the 15:55 ET flatten need the local Qoder cron or a deployment
+   with minute-level scheduling.

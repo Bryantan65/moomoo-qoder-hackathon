@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.env
+.pytest_cache/
+data/*.log
+data/*.db
+data/*.db-wal
+data/*.db-shm
+.pytest-trading.db*
+.shots/
+__pycache__/
+*.pyc
+.vite/
+*.tsbuildinfo
