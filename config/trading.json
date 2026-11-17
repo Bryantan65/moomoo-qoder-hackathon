@@ -18,10 +18,10 @@
     }
   },
   "execution": {
-    "mode": "dry_run",
-    "allow_order_submission": false,
-    "require_human_approval": true,
-    "automation_enabled": false,
+    "mode": "paper",
+    "allow_order_submission": true,
+    "require_human_approval": false,
+    "automation_enabled": true,
     "adapter": "mcp_ticket",
     "limits": {
       "symbol_budget": 0.1,
