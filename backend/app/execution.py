@@ -450,8 +450,21 @@ def flatten_window(now: datetime) -> dict:
     }
 
 
-def latest_quote(symbol: str) -> tuple[int | None, float | None]:
+BAR_CLOCK_TOLERANCE_SECONDS = 60
+
+
+def completed_bars(symbol: str, now: datetime | None = None) -> pd.DataFrame:
+    """30m bars whose close time has passed. moomoo emits a placeholder for the slot still in progress (stamped at
+    its future close, partial volume); acting on it would trade a half-formed candle and make data age negative."""
     bars = market_data.load_bars(symbol, "30m")
+    if bars.empty:
+        return bars
+    cutoff = int(_ny_today(now).timestamp()) + BAR_CLOCK_TOLERANCE_SECONDS
+    return bars[bars["ts"] <= cutoff]
+
+
+def latest_quote(symbol: str, now: datetime | None = None) -> tuple[int | None, float | None]:
+    bars = completed_bars(symbol, now)
     if bars.empty:
         return None, None
     last = bars.iloc[-1]
@@ -573,7 +586,7 @@ class ExecutionEngine:
         else:
             day_start = peak = None
 
-        ts, close = latest_quote(intent.symbol)
+        ts, close = latest_quote(intent.symbol, now)
         age = int(now.timestamp() - ts) if ts else None
         calendar = market_calendar.session_for(now)
         phase = calendar.phase
@@ -641,7 +654,7 @@ class ExecutionEngine:
         for symbol in sorted(set(positions) | set(legs) | {intent.symbol}):
             held = float(positions.get(symbol, {}).get("qty") or 0.0)
             add = signed if symbol == intent.symbol else 0.0
-            sym_price = price if symbol == intent.symbol else (latest_quote(symbol)[1] or float(positions.get(symbol, {}).get("avg_price") or 0.0))
+            sym_price = price if symbol == intent.symbol else (latest_quote(symbol, now)[1] or float(positions.get(symbol, {}).get("avg_price") or 0.0))
             gross_mv += _worst_case_qty(held, legs.get(symbol, {}), add) * sym_price
         gross = gross_mv / equity if equity > 0 else float("inf")
         check(
@@ -1029,7 +1042,7 @@ class ExecutionEngine:
             if close_qty <= 0:
                 results.append({"symbol": symbol, "status": "skipped", "reason": "fractional position; no flip allowed"})
                 continue
-            ts, close = latest_quote(symbol)
+            ts, close = latest_quote(symbol, now)
             price = close or float(row.get("avg_price") or 0.0)
             # Outside regular hours only limit orders exist, so a delayed flatten cannot pretend
             # to be a market order.
@@ -1096,7 +1109,7 @@ class ExecutionEngine:
         stale: list[str] = []
         warming: list[str] = []
         for symbol in settings.universe:
-            bars = market_data.load_bars(symbol, "30m")
+            bars = completed_bars(symbol, now)
             if bars.empty:
                 warming.append(symbol)
                 continue
@@ -1391,21 +1404,21 @@ def approve_ticket(idempotency: str, now: datetime | None = None) -> dict:
     return dict(row)
 
 
-def _intent_from_row(row: dict) -> Intent:
+def _intent_from_row(row: dict, now: datetime | None = None) -> Intent:
     return Intent(
         strategy=row["strategy"],
         symbol=row["symbol"],
         side=row["side"],
         qty=float(row["qty"]),
-        price=float(row["limit_price"] or json.loads(row["request_json"] or "{}").get("price") or 0.0) or _row_reference_price(row),
+        price=float(row["limit_price"] or json.loads(row["request_json"] or "{}").get("price") or 0.0) or _row_reference_price(row, now),
         idempotency=row["idempotency"],
         order_type=row["order_type"],
         limit_price=row["limit_price"],
     )
 
 
-def _row_reference_price(row: dict) -> float:
-    _, close = latest_quote(row["symbol"])
+def _row_reference_price(row: dict, now: datetime | None = None) -> float:
+    _, close = latest_quote(row["symbol"], now)
     return float(close or 0.0)
 
 
@@ -1436,7 +1449,7 @@ def claim_tickets(agent_id: str, *, limit: int = 10, now: datetime | None = None
     for row in rows:
         if len(claimed) >= limit:
             break
-        intent = _intent_from_row(row)
+        intent = _intent_from_row(row, now)
         evaluation = engine.evaluate(intent, now=now, exclude_idempotency=row["idempotency"])
         with session() as conn:
             if not evaluation["allowed"]:

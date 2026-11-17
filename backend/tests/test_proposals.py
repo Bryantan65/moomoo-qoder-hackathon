@@ -215,3 +215,31 @@ def test_proposals_are_empty_when_the_bar_is_stale(monkeypatch, clean_state) -> 
     assert result["status"] == "stale"
     assert result["proposals"] == []
     assert result["stale"] == ["SPY", "QQQ", "IWM"]
+
+
+def test_proposals_ignore_the_in_progress_placeholder_bar(monkeypatch, clean_state) -> None:
+    """Reproduces 2026-11-17 14:08 ET on the VPS: moomoo returned the 14:30 slot (8 minutes old, partial volume)
+    and proposals turned its partial close into enter_short. Only bars whose close time has passed may count."""
+    bars = scripted_bars()
+    frame = strat.build_features(bars, strat.Params())
+    newest_ts = int(frame["ts"].max())
+    last = frame[(frame["sigma"].notna()) & (frame["ts"] < newest_ts)].iloc[-1]
+    assert last["close"] > last["band_upper"]
+    now = pd.Timestamp(int(last["ts"]) + 8 * 60, unit="s", tz="UTC").tz_convert(execution.NY)
+    # Placeholder for the slot still in progress: stamped at its future close, far below the band, tiny volume.
+    later = bars[bars["ts"] > int(last["ts"])].copy()
+    later["close"] = 90.0
+    later["low"] = 89.99
+    later["volume"] = 79_587.0
+    poisoned = pd.concat([bars[bars["ts"] <= int(last["ts"])], later]).reset_index(drop=True)
+
+    engine = _proposal_engine(monkeypatch, poisoned)  # no build_features truncation: the engine must filter itself
+    result = engine.proposals(capital=90_000.0, now=now)
+
+    actions = {(p["symbol"], p["action"]) for p in result["proposals"]}
+    assert ("SPY", "enter_long") in actions
+    assert not any(action == "enter_short" for _, action in actions)
+    assert all(p["reference"]["ts"] == int(last["ts"]) for p in result["proposals"])
+    assert all(p["reference"]["bar_age_seconds"] >= 0 for p in result["proposals"])
+    ts, close = execution.latest_quote("SPY", now)
+    assert ts == int(last["ts"]) and close == pytest.approx(float(last["close"]))
