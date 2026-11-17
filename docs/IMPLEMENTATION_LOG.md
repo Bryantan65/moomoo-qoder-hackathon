@@ -1037,3 +1037,11 @@ Scope: the Qoder side of PR #5. No server change, no order, no schedule. Branch 
 4. **Test isolation:** after PR #8 the suite read the live `trading.json` and 10 fail-closed tests failed (the merge was
    not re-tested; the running code was unaffected). Tests now pin `tests/fixtures/trading.safe.json` through
    `TRADING_CONFIG_PATH` and drop deployment flags from the environment. 230 passed.
+5. **Placeholder-bar bug in the execution path; kill switch engaged at 14:08 ET.** Once preflight passed,
+   `proposals()` returned `enter_short` for SPY and QQQ from the 14:30 ET slot. At 14:08 that was moomoo's in-progress
+   placeholder (volume 79,587 vs about 1.5 M for a full bar; bar age −1,291 s). `latest_quote()` had the same flaw, so
+   data age went negative and still read as fresh. The kill switch was engaged before any agent cycle could create a
+   ticket (no ticket existed). Fix: `completed_bars()` drops bars whose close time has not passed (60 s tolerance, as in
+   `latest_snapshot`); proposals, `latest_quote` and claim-time re-evaluation all use it with the cycle's clock. A
+   regression test feeds a below-band placeholder and asserts the proposal comes from the last completed bar; it fails
+   on the previous code. 231 passed.
