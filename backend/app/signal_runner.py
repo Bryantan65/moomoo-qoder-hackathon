@@ -78,7 +78,7 @@ def _snapshot(symbol: str, now: datetime) -> dict:
     bars = market_data.load_bars(symbol, "30m")
     if bars.empty:
         return {"symbol": symbol, "status": "no_data", "detail": "no 30m bars imported"}
-    snap = strat.latest_snapshot(bars, strat.Params(), symbol, as_of=now)
+    snap = strat.latest_snapshot(bars, strat.live_params(), symbol, as_of=now)
     if snap.get("status") != "ready":
         return snap
     age = int(now.timestamp()) - int(snap["ts"])

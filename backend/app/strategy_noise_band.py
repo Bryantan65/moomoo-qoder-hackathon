@@ -23,6 +23,10 @@ DEFAULT_PARAMS = {
     "cost_model": costs.DEFAULT_COST_MODEL,
     "slippage_per_share": None,    # None keeps the cost model's labelled slippage assumption
     "allow_same_bar_reversal": True,
+    # Trend-day filter (owner decision 2026-11-18): new entries only when the symbol's daily ADX, known before
+    # the open, is above this level. None disables it (the original paper rules). Exits are never filtered.
+    "trend_filter_adx": None,
+    "trend_adx_period": 14,
 }
 
 
@@ -37,6 +41,8 @@ class Params:
     cost_model: str = costs.DEFAULT_COST_MODEL
     slippage_per_share: float | None = None
     allow_same_bar_reversal: bool = True
+    trend_filter_adx: float | None = None
+    trend_adx_period: int = 14
 
     @classmethod
     def from_dict(cls, data: dict[str, Any] | None) -> "Params":
@@ -48,6 +54,13 @@ class Params:
 
     def costs(self) -> costs.CostModel:
         return costs.with_slippage(costs.get(self.cost_model), self.slippage_per_share)
+
+
+def live_params() -> Params:
+    """Parameters for live proposals and signals: defaults plus `strategy_a` from config/trading.json."""
+    from .config import settings
+
+    return Params.from_dict(settings.raw.get("strategy_a"))
 
 
 def _session_frame(bars: pd.DataFrame) -> pd.DataFrame:
@@ -82,6 +95,40 @@ def _align_vwap(frame: pd.DataFrame, fine: pd.DataFrame) -> pd.Series:
     left = frame[["ts", "session"]].sort_values("ts")
     merged = pd.merge_asof(left, fine, on="ts", by="session", direction="backward")
     return pd.Series(merged["vwap_fine"].to_numpy(), index=left.index).sort_index()
+
+
+def prior_session_adx(frame: pd.DataFrame, period: int = 14) -> pd.Series:
+    """Wilder ADX of each session's daily high/low/close, shifted one session: the value is known before the open.
+
+    Built from the same complete sessions as the bands. NaN until 2 x period sessions of history exist, so the
+    filter fails closed (no entries) while it warms up.
+    """
+    daily = frame.groupby("session", sort=True).agg(high=("high", "max"), low=("low", "min"), close=("close", "last"))
+    up = daily["high"].diff()
+    down = -daily["low"].diff()
+    plus_dm = pd.Series(np.where((up > down) & (up > 0), up, 0.0), index=daily.index)
+    minus_dm = pd.Series(np.where((down > up) & (down > 0), down, 0.0), index=daily.index)
+    prev_close = daily["close"].shift(1)
+    true_range = pd.concat(
+        [daily["high"] - daily["low"], (daily["high"] - prev_close).abs(), (daily["low"] - prev_close).abs()], axis=1
+    ).max(axis=1)
+    alpha = 1.0 / period
+    atr = true_range.ewm(alpha=alpha, adjust=False).mean()
+    plus_di = 100 * plus_dm.ewm(alpha=alpha, adjust=False).mean() / atr.replace(0, np.nan)
+    minus_di = 100 * minus_dm.ewm(alpha=alpha, adjust=False).mean() / atr.replace(0, np.nan)
+    dx = 100 * (plus_di - minus_di).abs() / (plus_di + minus_di).replace(0, np.nan)
+    adx = dx.ewm(alpha=alpha, adjust=False).mean()
+    adx.iloc[: 2 * period] = np.nan
+    return adx.shift(1)
+
+
+def entries_allowed(adx_prev: float | None, params: Params) -> bool:
+    """Trend-day gate for new entries. Disabled -> always True; enabled -> needs a known ADX above the threshold."""
+    if params.trend_filter_adx is None:
+        return True
+    if adx_prev is None or pd.isna(adx_prev):
+        return False
+    return float(adx_prev) > float(params.trend_filter_adx)
 
 
 def build_features(bars: pd.DataFrame, params: Params, vwap_bars: pd.DataFrame | None = None) -> pd.DataFrame:
@@ -149,6 +196,8 @@ def build_features(bars: pd.DataFrame, params: Params, vwap_bars: pd.DataFrame |
         fallback = frame.groupby("session")["close"].transform("mean")
         frame.loc[missing_vwap, "vwap"] = fallback[missing_vwap]
 
+    frame["adx_prev"] = frame["session"].map(prior_session_adx(frame, params.trend_adx_period))
+
     daily_ret = grouped["session_close"].last().pct_change()
     daily_vol = daily_ret.shift(1).rolling(params.lookback_sessions, min_periods=params.lookback_sessions).std(ddof=1)
     frame["session_vol"] = frame["session"].map(daily_vol)
@@ -195,13 +244,36 @@ def decide_bar(
     qty_for_day: float,
     mode: str,
     allow_same_bar_reversal: bool,
+    allow_entries: bool = True,
 ) -> list[dict]:
     """Every rule the backtest applies on one 30-minute bar, in evaluation order.
 
     The backtest loop and the live proposal builder both call this function so a proposal cannot drift
     from the tested rules: forced close on the last bar, trailing stop at max(band, VWAP) for longs and
     min(band, VWAP) for shorts, optional same-bar reversal, then a fresh entry when flat.
+    `allow_entries=False` (trend filter) drops entries and reversals but never an exit.
     """
+    actions = _rule_actions(
+        close=close, band_upper=band_upper, band_lower=band_lower, vwap=vwap, is_last_bar=is_last_bar,
+        position=position, qty_for_day=qty_for_day, mode=mode, allow_same_bar_reversal=allow_same_bar_reversal,
+    )
+    if allow_entries:
+        return actions
+    return [action for action in actions if action["action"].startswith("exit")]
+
+
+def _rule_actions(
+    *,
+    close: float,
+    band_upper: float,
+    band_lower: float,
+    vwap: float,
+    is_last_bar: bool,
+    position: float,
+    qty_for_day: float,
+    mode: str,
+    allow_same_bar_reversal: bool,
+) -> list[dict]:
     if is_last_bar:
         if position > 0:
             return [{"action": "exit_long", "reason": "session_close"}]
@@ -363,6 +435,7 @@ def run_backtest(
             qty_for_day=day_qty.get(session, 0.0),
             mode=params.mode,
             allow_same_bar_reversal=params.allow_same_bar_reversal,
+            allow_entries=entries_allowed(row.adx_prev, params),
         ):
             if action["action"] in {"exit_long", "exit_short"}:
                 close_position(row.ts, close, action["reason"])
@@ -450,4 +523,6 @@ def latest_snapshot(bars: pd.DataFrame, params: Params, symbol: str, as_of: date
         "short_stop": round(min(lower, float(last["vwap"])), 4),
         "implied_signal": implied,
         "is_last_bar": bool(last["is_last_bar"]),
+        "adx_prev": None if pd.isna(last["adx_prev"]) else round(float(last["adx_prev"]), 2),
+        "entries_allowed": entries_allowed(last["adx_prev"], params),
     }
