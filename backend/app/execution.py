@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from . import daily_strategies, market_calendar, market_data, risk, sleeves, strategy_noise_band as strat
+from . import ai_agents, daily_strategies, market_calendar, market_data, risk, sleeves, strategy_noise_band as strat
 from .config import settings
 from .db import session
 from .watchdog import TIMEFRAME_LIMIT_SECONDS
@@ -1561,10 +1561,12 @@ def run_cycle(now: datetime | None = None, engine: ExecutionEngine | None = None
     else:
         proposals = engine.proposals(capital=_proposal_capital(engine, now), now=now)
         daily = daily_sleeve_proposals(engine, now)
+        sip = sip_proposals(engine, now)
         mode = "proposals"
         detail = {key: proposals.get(key) for key in ("status", "reason")}
         detail["sleeves"] = {"status": daily.get("status"), "count": len(daily.get("proposals", []))}
-        for proposal in proposals.get("proposals", []) + daily.get("proposals", []):
+        detail["sip"] = {"status": sip.get("status"), "count": len(sip.get("proposals", [])), "notes": sip.get("notes", {})}
+        for proposal in proposals.get("proposals", []) + daily.get("proposals", []) + sip.get("proposals", []):
             intent = Intent(
                 strategy=proposal["strategy"],
                 symbol=proposal["symbol"],
@@ -1642,6 +1644,120 @@ def daily_closes(symbol: str, now: datetime) -> pd.Series | None:
         return None
     prior = daily[daily["ts"] < int(calendar.rth_open.timestamp())]
     return pd.concat([prior["close"].astype(float), pd.Series([float(bars["close"].iloc[-1])])], ignore_index=True)
+
+
+SIP_RVOL_SESSIONS = 20
+SIP_MIN_HISTORY = 10
+
+
+def first_bar_stats(symbol: str, now: datetime) -> tuple[dict | None, str]:
+    """Today's first regular-session 30m bar and its relative volume vs the median first bar of the prior 20
+    sessions (completed bars only, prior sessions only for the baseline)."""
+    label = sleeves.first_bar_ts(now)
+    bars = completed_bars(symbol, now)
+    if label is None or bars.empty:
+        return None, "no bars"
+    today = bars[bars["ts"] == label]
+    if today.empty:
+        return None, "first bar missing"
+    first = today.iloc[0]
+    tod = pd.to_datetime(bars["ts"], unit="s", utc=True).dt.tz_convert(NY).dt.strftime("%H:%M")
+    prior = bars[(tod == "10:00") & (bars["ts"] < label)].tail(SIP_RVOL_SESSIONS)
+    if len(prior) < SIP_MIN_HISTORY:
+        return None, f"only {len(prior)} prior first bars"
+    median = float(prior["volume"].median())
+    if median <= 0:
+        return None, "zero baseline volume"
+    return {
+        "open": float(first["open"]), "high": float(first["high"]), "low": float(first["low"]),
+        "close": float(first["close"]), "volume": float(first["volume"]), "rvol": float(first["volume"]) / median,
+        "newest_ts": int(bars["ts"].iloc[-1]), "newest_close": float(bars["close"].iloc[-1]), "label": label,
+    }, ""
+
+
+def _sip_bought_today(key: str, now: datetime) -> set[str]:
+    start = _day_start_utc(now)
+    with session() as conn:
+        rows = conn.execute(
+            "SELECT DISTINCT symbol FROM paper_orders WHERE strategy=? AND side='buy' "
+            "AND status IN ('filled','partially_filled') AND created_at >= ?", (key, start)).fetchall()
+    return {row["symbol"] for row in rows}
+
+
+def sip_proposals(engine: ExecutionEngine, now: datetime | None = None) -> dict:
+    """Stocks-in-Play sleeve (owner decision 2026-11-18): the scout nominates, the VPS confirms.
+
+    Entry (first-bar decision only): nominated today, long bias, not owned by another sleeve, flat, first 30m bar
+    closed up with relative volume >= min_rvol. Stop: a completed bar closing at or below the first bar's low exits
+    the whole position. Flat by the close through the normal flatten (SIP is intraday). Long-only.
+    """
+    now = _ny_today(now)
+    cfg = sleeves.sip_config()
+    if cfg is None:
+        return {"status": "disabled", "proposals": []}
+    calendar = market_calendar.session_for(now)
+    if calendar.phase != "open" or now >= calendar.entry_cutoff:
+        return {"status": "closed", "proposals": []}
+    day = now.date().isoformat()
+    ledger = _ledger_positions(engine.account_id)
+    open_symbols = {row["symbol"] for row in _open_tickets()}
+    proposals: list[dict] = []
+    notes: dict[str, str] = {}
+
+    for symbol in sorted(_sip_bought_today(cfg["key"], now)):
+        qty = float(ledger.get(symbol, {}).get("qty") or 0.0)
+        if qty <= 0 or symbol in open_symbols:
+            continue
+        info, why = first_bar_stats(symbol, now)
+        if info is None:
+            notes[symbol] = f"stop check skipped: {why}"
+            continue
+        if info["newest_ts"] > info["label"] and info["newest_close"] <= info["low"]:
+            proposals.append({
+                "strategy": cfg["key"], "symbol": symbol, "action": "exit_long", "side": "sell",
+                "qty": float(math.floor(qty + 1e-9)), "price": round(info["newest_close"], 4), "order_type": "market",
+                "limit_price": None, "idempotency": f"{cfg['key']}-stop-{symbol}-{day}",
+                "reason": f"closed {info['newest_close']:.2f} <= first-bar low {info['low']:.2f}",
+                "reference": {"stop": info["low"], "close": info["newest_close"]},
+            })
+
+    nominations = ai_agents.sip_nominations(
+        now, max_names=cfg["max_names"], min_confidence=cfg["min_confidence"], judgements=cfg["judgements"],
+        exclude=sleeves.static_symbols())
+    if nominations:
+        basis = _start_equity(engine, now)
+        slot = basis * execution_limits()["gross_budget"] * cfg["weight"] * PROPOSAL_BUDGET_FILL / max(cfg["max_names"], 1)
+    for pick in nominations:
+        symbol = pick["ticker"]
+        if abs(float(ledger.get(symbol, {}).get("qty") or 0.0)) > 1e-9 or symbol in open_symbols:
+            notes[symbol] = "already held or ticket in flight"
+            continue
+        info, why = first_bar_stats(symbol, now)
+        if info is None:
+            notes[symbol] = why
+            continue
+        if info["newest_ts"] != info["label"] or int(now.timestamp()) - info["label"] > TIMEFRAME_LIMIT_SECONDS["30m"]:
+            notes[symbol] = "not the first-bar decision"
+            continue
+        if info["close"] <= info["open"]:
+            notes[symbol] = "first bar did not close up"
+            continue
+        if info["rvol"] < cfg["min_rvol"]:
+            notes[symbol] = f"relative volume {info['rvol']:.2f} < {cfg['min_rvol']}"
+            continue
+        qty = float(math.floor(slot / info["close"]))
+        if qty <= 0:
+            notes[symbol] = "size rounds to zero"
+            continue
+        proposals.append({
+            "strategy": cfg["key"], "symbol": symbol, "action": "enter_long", "side": "buy", "qty": qty,
+            "price": round(info["close"], 4), "order_type": "market", "limit_price": None,
+            "idempotency": f"{cfg['key']}-enter-{symbol}-{day}",
+            "reason": f"scout {pick['judgement']} ({pick['confidence']:.2f}); first bar up, RVOL {info['rvol']:.2f}",
+            "reference": {"rvol": round(info["rvol"], 2), "stop": info["low"], "scout_run": pick["run_id"],
+                          "catalyst": (pick.get("catalyst") or "")[:200]},
+        })
+    return {"status": "ok", "as_of": now.isoformat(), "nominations": nominations, "proposals": proposals, "notes": notes}
 
 
 def daily_sleeve_proposals(engine: ExecutionEngine, now: datetime | None = None) -> dict:

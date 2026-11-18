@@ -285,17 +285,36 @@ def allocator_config() -> dict:
             "band": (0.5, 1.5)}
 
 
+def _fixed_weight() -> float:
+    """Weight of sleeves the allocator does not move (e.g. SIP); the allocated three must leave room for it."""
+    raw = settings.raw.get("sleeves") or {}
+    total = 0.0
+    for key, spec in raw.items():
+        if key in SLEEVE_KEYS or not isinstance(spec, dict) or spec.get("enabled", True) is False:
+            continue
+        try:
+            total += float(spec.get("weight") or 0.0)
+        except (TypeError, ValueError):
+            return 1.0  # unparseable -> no room -> every proposal falls back to defaults
+    return total
+
+
+def allocatable() -> float:
+    return max(0.0, 1.0 - _fixed_weight())
+
+
 def default_weights() -> dict[str, float] | None:
     raw = settings.raw.get("sleeves") or {}
     try:
         weights = {key: float(raw[key]["weight"]) for key in SLEEVE_KEYS}
     except (KeyError, TypeError, ValueError):
         return None
-    return weights if sum(weights.values()) <= 1.0 + 1e-9 else None
+    return weights if sum(weights.values()) <= allocatable() + 1e-9 else None
 
 
 def clamp(proposed: dict[str, float], defaults: dict[str, float]) -> tuple[dict[str, float], list[str], str | None]:
-    """Spec §4: each weight into [0.5 d, 1.5 d]; sum > 1.0 -> defaults (no rescaling). Returns weights, clamped, reason."""
+    """Spec §4: each weight into [0.5 d, 1.5 d]; sum above the allocatable budget (1.0 minus fixed sleeves such as
+    SIP) -> defaults (no rescaling). Returns weights, clamped fields, reason."""
     low, high = allocator_config()["band"]
     out, clamped = {}, []
     for key in SLEEVE_KEYS:
@@ -306,7 +325,7 @@ def clamp(proposed: dict[str, float], defaults: dict[str, float]) -> tuple[dict[
         if abs(bounded - value) > 1e-12:
             clamped.append(key)
         out[key] = bounded
-    if sum(out.values()) > 1.0 + 1e-9:
+    if sum(out.values()) > allocatable() + 1e-9:
         return dict(defaults), clamped, "sum_exceeds_one"
     return out, clamped, None
 
@@ -403,3 +422,34 @@ def allocator_context(now: datetime | None = None) -> dict:
         "today_decision": dict(decision) if decision else None,
         "activity_last_7_days": {"note": "net filled cash flow per strategy; open positions are not marked to market", "by_strategy": flows},
     }
+
+
+def sip_nominations(now: datetime | None = None, *, max_names: int = 2, min_confidence: float = 0.6,
+                    judgements: tuple[str, ...] = ("genuine_surprise", "partially_priced"),
+                    exclude: set[str] | None = None) -> list[dict]:
+    """Today's eligible long nominations from the latest accepted scout run (after the server-side downgrade).
+    Eligibility only: the SIP sleeve still needs its own price and volume confirmation, and risk.py approves."""
+    today = _now(now).date().isoformat()
+    with session() as conn:
+        _ensure(conn)
+        row = conn.execute(
+            "SELECT run_id, payload_json FROM stocks_in_play_runs WHERE session_date=? AND status='accepted' "
+            "ORDER BY id DESC LIMIT 1", (today,)).fetchone()
+    if not row:
+        return []
+    payload = json.loads(row["payload_json"] or "{}")
+    picks = []
+    for cand in sorted(payload.get("candidates", []), key=lambda c: c.get("rank", 99)):
+        ticker = cand.get("ticker")
+        if exclude and ticker in exclude:
+            continue
+        if cand.get("direction_bias") != "long" or cand.get("confidence", 0) < min_confidence:
+            continue
+        if cand.get("surprise", {}).get("judgement") not in judgements:
+            continue
+        picks.append({"ticker": ticker, "rank": cand.get("rank"), "confidence": cand.get("confidence"),
+                      "judgement": cand["surprise"]["judgement"], "catalyst": cand.get("catalyst", {}).get("summary"),
+                      "run_id": row["run_id"]})
+        if len(picks) >= max_names:
+            break
+    return picks

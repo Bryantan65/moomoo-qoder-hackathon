@@ -224,6 +224,23 @@ Source: <https://www.moomoo.com/us/support/topic4_66> (fetched 2026-11-17).
 - ORB on TSLA/NVDA deferred: with stops checked only at 30m closes it degrades (TSLA 0.58/0.67, DD -46%; NVDA
   0.19/0.36). It moves to the AI-scout phase (docs/ai-agents.md).
 
+### Stocks-in-Play sleeve and allocator go live (owner, 2026-11-18 ~12:45 SGT, verbatim answers)
+
+- Context: owner "But we don't have a few days..." (about 7 trading days left). Question: allow scout picks to trade
+  from tomorrow, changing "news never triggers a trade" to "news can nominate, price + volume must confirm"?
+  Answer: **"Yes, 10% budget (Recommended)"**. Question: switch the allocator on from its first valid run?
+  Answer: **"Yes, switch on (Recommended)"**.
+- **Rule change (supersedes the Strategy B line below for the SIP sleeve only):** a scout nomination makes a stock
+  *eligible*; only the VPS's own price and volume checks trigger an entry; `risk.py` still approves every order;
+  sentiment alone still never triggers or vetoes anything.
+- SIP sleeve: weight 0.10, at most 2 names/day, long-only, entry only on the first-bar decision (10:03 run) when the
+  first 30m bar closed up and its volume is ≥ 1.5x the median first-bar volume of the prior 20 sessions (VPS bars),
+  stop at the first bar's low checked each cycle, flat by the close. Evidence for the price/volume part only
+  (12 symbols, 2016-2026, 2 bp): long-only breakout on RVOL ≥ 1.5 days Sharpe 0.59 / 0.55 vs -0.02 / 0.19 unfiltered.
+  The AI news judgement on top is unproven and is evaluated live.
+- Other sleeves rescaled to fund it: A 0.25, DIP 0.33, TREND 0.32. Allocator `enabled=true`; its clamp now keeps
+  A+DIP+TREND within the gross budget minus the SIP weight.
+
 ### Strategy B — AI News Hunter (shadow only)
 
 - Keeps news/sentiment as context; never triggers or vetoes a trade by itself.

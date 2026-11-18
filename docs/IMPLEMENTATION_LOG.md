@@ -1163,3 +1163,20 @@ Owner: "build all NOW" (after Session 27). Branch `sleeves-dip-trend`.
     **Deviation from the spec:** one intel token for both agents behind the existing restricted `qoder-agent` Caddy
     login (its matcher gains the three paths) instead of two new logins, so only one new vault secret is needed.
     No execution or risk import (test). 11 new tests; 270 passed.
+
+## Session 29 — Stocks-in-Play sleeve live, allocator enabled (2026-11-18 SGT)
+
+Owner: "But we don't have a few days..." then "Yes, 10% budget (Recommended)" and "Yes, switch on (Recommended)".
+
+- Evidence first (research DB, 12 symbols, 2016-2026, 2 bp, live-style 30m stops): breakout every day Sharpe
+  -0.02 / 0.19; only on days whose first 30m bar has ≥ 1.5x the median first-bar volume of the prior 20 sessions,
+  long-only: **0.59 / 0.55**; ≥ 2x long+short 0.33 / 0.71. Price/volume part supported; the AI news filter is not
+  testable historically and is evaluated live.
+- `sip_proposals()`: nominations from the latest accepted scout run today (long bias, confidence ≥ 0.6, judgement
+  genuine_surprise/partially_priced, never a symbol owned by A/DIP/TREND), entry only on the first-bar decision when
+  the first bar closed up with RVOL ≥ 1.5 (VPS bars), slot = equity × gross × 0.10 × 0.95 / 2; stop exit when a later
+  completed bar closes at or below the first-bar low; intraday (normal flatten). Signal runner refreshes nominated and
+  held SIP symbols every run.
+- Sleeves A 0.25 / DIP 0.33 / TREND 0.32 / SIP 0.10. Allocator enabled; its clamp now keeps A+DIP+TREND ≤ 1 − SIP.
+- Tests `tests/test_sip.py` (12): buy path and sizing, every missing confirmation blocks (down bar, low volume, late,
+  short bias, low confidence, static symbol, no scout run), stop, flatten, allocator room. 281 passed.

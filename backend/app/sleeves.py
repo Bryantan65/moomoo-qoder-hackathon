@@ -21,6 +21,7 @@ from . import market_calendar
 from .config import settings
 
 OVERNIGHT_KINDS = {"dip", "trend"}
+DYNAMIC_KINDS = {"sip"}  # symbols come from today's scout nominations, intraday only
 
 
 @dataclass(frozen=True)
@@ -48,7 +49,7 @@ def configured(gross_budget: float = 1.0) -> tuple[list[Sleeve], list[str]]:
         if not isinstance(spec, dict) or spec.get("enabled", True) is False:
             continue
         kind = "a" if key == "A" else str(spec.get("kind", ""))
-        if kind not in {"a"} | OVERNIGHT_KINDS:
+        if kind not in {"a"} | OVERNIGHT_KINDS | DYNAMIC_KINDS:
             problems.append(f"{key}: unknown kind {kind!r}")
             continue
         try:
@@ -62,7 +63,7 @@ def configured(gross_budget: float = 1.0) -> tuple[list[Sleeve], list[str]]:
         outside = [s for s in symbols if s not in settings.universe]
         if outside:
             problems.append(f"{key}: symbols outside the universe {outside}")
-        if not symbols:
+        if not symbols and kind not in DYNAMIC_KINDS:
             problems.append(f"{key}: no symbols")
         sleeves.append(Sleeve(key=key, kind=kind, symbols=symbols, weight=weight))
     owners: dict[str, str] = {}
@@ -110,3 +111,36 @@ def decision_bar_ts(now: datetime) -> int | None:
     if calendar.phase != "open":
         return None
     return int((calendar.rth_close - timedelta(minutes=30)).timestamp())
+
+
+def static_symbols() -> set[str]:
+    """Symbols owned by a fixed-universe sleeve (A, DIP, TREND). A scout pick never trades one of these."""
+    sleeves, problems = configured()
+    return {symbol for sleeve in sleeves for symbol in sleeve.symbols}
+
+
+def sip_config() -> dict | None:
+    """The SIP sleeve's settings, or None when it is absent, disabled or the sleeve config is invalid."""
+    sleeves, problems = configured()
+    if problems:
+        return None
+    for sleeve in sleeves:
+        if sleeve.kind == "sip":
+            spec = (settings.raw.get("sleeves") or {}).get(sleeve.key) or {}
+            return {
+                "key": sleeve.key,
+                "weight": sleeve.weight,
+                "max_names": int(spec.get("max_names", 2)),
+                "min_rvol": float(spec.get("min_rvol", 1.5)),
+                "min_confidence": float(spec.get("min_confidence", 0.6)),
+                "judgements": tuple(spec.get("judgements") or ("genuine_surprise", "partially_priced")),
+            }
+    return None
+
+
+def first_bar_ts(now: datetime) -> int | None:
+    """Label of today's first regular-session 30m bar (10:00 ET)."""
+    calendar = market_calendar.session_for(now)
+    if calendar.phase != "open":
+        return None
+    return int((calendar.rth_open + timedelta(minutes=30)).timestamp())

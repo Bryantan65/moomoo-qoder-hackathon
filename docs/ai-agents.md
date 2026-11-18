@@ -1,7 +1,12 @@
 # AI agents: Stocks-in-Play Scout and Allocator (specification)
 
-Status 2026-11-18: **specification only. Nothing in this document is implemented, deployed or scheduled.** Both agents
-and both VPS endpoints are PROPOSED. The rules in `AGENTS.md`, `DECISIONS.md`, [`auto-execution.md`](auto-execution.md),
+**Status update 2026-11-18 (owner decisions, DECISIONS.md "Stocks-in-Play sleeve and allocator go live"):** the VPS side
+is **implemented and live**: `POST /api/intelligence/stocks-in-play`, `POST /api/allocator/weights`, `GET /api/allocator/context`
+(auth: the `qoder-agent` login + `X-Intel-Token` = vault secret `INTEL_AGENT_TOKEN`; one token for both agents). The
+**SIP sleeve trades** scout nominations (10% budget, ≤ 2 names, long-only, VPS confirms first-bar up + RVOL ≥ 1.5, stop
+at the first-bar low, intraday) and the **allocator is enabled** (clamped). Phases 1-2 below were skipped by owner
+decision because ~7 trading days remain. The Qoder agents themselves still have to be created in Qoder. Original
+status line: specification only; both agents and both VPS endpoints were PROPOSED. The rules in `AGENTS.md`, `DECISIONS.md`, [`auto-execution.md`](auto-execution.md),
 [`execution-agent.md`](execution-agent.md) and [`two-agent-architecture.md`](two-agent-architecture.md) apply in full
 and win over anything here.
 
