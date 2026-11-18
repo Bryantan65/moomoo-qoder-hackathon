@@ -1,0 +1,106 @@
+"""Strategy sleeves: which strategy owns which symbols, how much capital it gets, and whether it holds overnight.
+
+Config (`config/trading.json`):
+    "sleeves": {
+      "A":     {"weight": 0.30},                                         # symbols from strategy_a.symbols, intraday
+      "DIP":   {"kind": "dip",   "weight": 0.35, "symbols": [...]},     # overnight, long-only
+      "TREND": {"kind": "trend", "weight": 0.35, "symbols": [...]}      # overnight, long-only
+    }
+
+Fails closed: if the block is invalid (unknown kind, symbol outside the universe, a symbol owned by two sleeves,
+negative weights or a weight sum above the gross budget), no overnight sleeve is active and Strategy A keeps its
+pre-sleeve sizing. Exits and the close flatten never depend on this module being valid: an unknown position is
+always flattened like an intraday one.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from . import market_calendar
+from .config import settings
+
+OVERNIGHT_KINDS = {"dip", "trend"}
+
+
+@dataclass(frozen=True)
+class Sleeve:
+    key: str
+    kind: str          # "a" | "dip" | "trend"
+    symbols: tuple[str, ...]
+    weight: float
+
+    @property
+    def overnight(self) -> bool:
+        return self.kind in OVERNIGHT_KINDS
+
+
+def configured(gross_budget: float = 1.0) -> tuple[list[Sleeve], list[str]]:
+    """(valid sleeves, problems). With any problem the overnight sleeves are dropped (fail closed)."""
+    from . import strategy_noise_band as strat
+
+    raw = settings.raw.get("sleeves")
+    if not raw:
+        return [], []
+    problems: list[str] = []
+    sleeves: list[Sleeve] = []
+    for key, spec in raw.items():
+        if not isinstance(spec, dict) or spec.get("enabled", True) is False:
+            continue
+        kind = "a" if key == "A" else str(spec.get("kind", ""))
+        if kind not in {"a"} | OVERNIGHT_KINDS:
+            problems.append(f"{key}: unknown kind {kind!r}")
+            continue
+        try:
+            weight = float(spec.get("weight"))
+        except (TypeError, ValueError):
+            problems.append(f"{key}: weight missing")
+            continue
+        if not 0.0 <= weight <= 1.0:
+            problems.append(f"{key}: weight {weight} outside [0, 1]")
+        symbols = tuple(strat.live_symbols()) if kind == "a" else tuple(spec.get("symbols") or ())
+        outside = [s for s in symbols if s not in settings.universe]
+        if outside:
+            problems.append(f"{key}: symbols outside the universe {outside}")
+        if not symbols:
+            problems.append(f"{key}: no symbols")
+        sleeves.append(Sleeve(key=key, kind=kind, symbols=symbols, weight=weight))
+    owners: dict[str, str] = {}
+    for sleeve in sleeves:
+        for symbol in sleeve.symbols:
+            if symbol in owners:
+                problems.append(f"{symbol} owned by both {owners[symbol]} and {sleeve.key}")
+            owners[symbol] = sleeve.key
+    total = sum(s.weight for s in sleeves)
+    if total > gross_budget + 1e-9:
+        problems.append(f"sleeve weights sum {total:.2f} > gross budget {gross_budget:.2f}")
+    if problems:
+        return [], problems
+    return sleeves, []
+
+
+def overnight_symbols() -> set[str]:
+    """Symbols whose LONG positions are allowed to stay open overnight. Empty when the config is invalid."""
+    sleeves, problems = configured()
+    if problems:
+        return set()
+    return {symbol for sleeve in sleeves if sleeve.overnight for symbol in sleeve.symbols}
+
+
+def a_weight() -> float | None:
+    sleeves, problems = configured()
+    if problems:
+        return None
+    for sleeve in sleeves:
+        if sleeve.kind == "a":
+            return sleeve.weight
+    return None
+
+
+def decision_bar_ts(now: datetime) -> int | None:
+    """Label (epoch) of today's overnight-sleeve decision bar: the 30m bar ending 30 minutes before the regular
+    close (15:30 ET, or 12:30 ET on early closes). None outside the regular session."""
+    calendar = market_calendar.session_for(now)
+    if calendar.phase != "open":
+        return None
+    return int((calendar.rth_close - timedelta(minutes=30)).timestamp())

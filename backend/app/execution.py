@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from . import market_calendar, market_data, risk, strategy_noise_band as strat
+from . import daily_strategies, market_calendar, market_data, risk, sleeves, strategy_noise_band as strat
 from .config import settings
 from .db import session
 from .watchdog import TIMEFRAME_LIMIT_SECONDS
@@ -1040,9 +1040,13 @@ class ExecutionEngine:
         attempt = f"s{window['slot']}" if window["slot"] is not None else "late"
         positions = self.broker.positions()
         open_symbols = {row["symbol"] for row in _open_tickets()}
+        overnight = sleeves.overnight_symbols()
         for symbol, row in sorted(positions.items()):
             qty = float(row.get("qty") or 0.0)
             if abs(qty) < 1e-9:
+                continue
+            if qty > 0 and symbol in overnight:
+                results.append({"symbol": symbol, "status": "held_overnight", "reason": "long position of an overnight sleeve"})
                 continue
             if symbol in open_symbols:
                 # An in-flight ticket (possibly an earlier flatten attempt) must resolve first; the next slot retries.
@@ -1529,9 +1533,11 @@ def run_cycle(now: datetime | None = None, engine: ExecutionEngine | None = None
         detail: Any = flatten
     else:
         proposals = engine.proposals(capital=_proposal_capital(engine, now), now=now)
+        daily = daily_sleeve_proposals(engine, now)
         mode = "proposals"
         detail = {key: proposals.get(key) for key in ("status", "reason")}
-        for proposal in proposals.get("proposals", []):
+        detail["sleeves"] = {"status": daily.get("status"), "count": len(daily.get("proposals", []))}
+        for proposal in proposals.get("proposals", []) + daily.get("proposals", []):
             intent = Intent(
                 strategy=proposal["strategy"],
                 symbol=proposal["symbol"],
@@ -1575,4 +1581,93 @@ def _proposal_capital(engine: ExecutionEngine, now: datetime | None = None) -> f
     limits = execution_limits()
     # Never hand out more than the gross budget, however many symbols the universe has.
     allocation = min(limits["symbol_budget"] * len(strat.live_symbols()), limits["gross_budget"])
+    weight = sleeves.a_weight()
+    if weight is not None:
+        allocation = min(allocation, weight * limits["gross_budget"])
     return basis * allocation * PROPOSAL_BUDGET_FILL
+
+
+def _start_equity(engine: ExecutionEngine, now: datetime) -> float:
+    equity = _to_float(engine.broker.cash().get("total_asset"), 0.0) or 0.0
+    if equity <= 0:
+        return 0.0
+    basis, _ = _day_equity(equity, now)
+    return basis
+
+
+decision_bar_ts = sleeves.decision_bar_ts
+
+
+def daily_closes(symbol: str, now: datetime) -> pd.Series | None:
+    """Completed prior-session daily closes plus today's decision-bar close. None unless that bar is the newest
+    completed 30m bar (the decision happens once, right after it closes). Never reads an in-progress daily bar."""
+    label = decision_bar_ts(now)
+    if label is None:
+        return None
+    bars = completed_bars(symbol, now)
+    if bars.empty or int(bars["ts"].iloc[-1]) != label:
+        return None
+    if int(now.timestamp()) - label > TIMEFRAME_LIMIT_SECONDS["30m"]:
+        return None
+    calendar = market_calendar.session_for(now)
+    daily = market_data.load_bars(symbol, "1d")
+    if daily.empty:
+        return None
+    prior = daily[daily["ts"] < int(calendar.rth_open.timestamp())]
+    return pd.concat([prior["close"].astype(float), pd.Series([float(bars["close"].iloc[-1])])], ignore_index=True)
+
+
+def daily_sleeve_proposals(engine: ExecutionEngine, now: datetime | None = None) -> dict:
+    """Overnight sleeves (DIP, TREND): one decision per session at the decision bar, long-only, sized per slot."""
+    now = _ny_today(now)
+    active, problems = sleeves.configured(execution_limits()["gross_budget"])
+    if problems:
+        _event("execution", "sleeve_config", "critical", "; ".join(problems)[:500])
+        return {"status": "invalid_config", "problems": problems, "proposals": []}
+    calendar = market_calendar.session_for(now)
+    if calendar.phase != "open" or now >= calendar.entry_cutoff:
+        return {"status": "closed", "proposals": []}
+    basis = _start_equity(engine, now)
+    gross = execution_limits()["gross_budget"]
+    ledger = _ledger_positions(engine.account_id)
+    proposals: list[dict] = []
+    skipped: dict[str, str] = {}
+    day = now.date().isoformat()
+    for sleeve in active:
+        if not sleeve.overnight:
+            continue
+        slot = basis * gross * sleeve.weight * PROPOSAL_BUDGET_FILL / max(len(sleeve.symbols), 1)
+        for symbol in sleeve.symbols:
+            closes = daily_closes(symbol, now)
+            if closes is None:
+                skipped[symbol] = "not the decision bar"
+                continue
+            position = float(ledger.get(symbol, {}).get("qty") or 0.0)
+            if position < 0:
+                skipped[symbol] = "short position in a long-only sleeve; left to the close flatten"
+                continue
+            decision = daily_strategies.ACTIONS[sleeve.kind](closes, position > 0)
+            if decision is None:
+                continue
+            price = float(closes.iloc[-1])
+            entry = decision["action"] == "enter_long"
+            qty = float(math.floor(slot / price)) if entry else float(math.floor(position + 1e-9))
+            if qty <= 0:
+                skipped[symbol] = "size rounds to zero"
+                continue
+            proposals.append(
+                {
+                    "strategy": sleeve.key,
+                    "symbol": symbol,
+                    "action": decision["action"],
+                    "side": "buy" if entry else "sell",
+                    "qty": qty,
+                    "price": round(price, 4),
+                    "order_type": "market",
+                    "limit_price": None,
+                    "idempotency": f"{sleeve.key}-{'enter' if entry else 'exit'}-{symbol}-{day}",
+                    "reason": decision["reason"],
+                    "reference": {k: v for k, v in decision.items() if k not in {"action", "reason"}},
+                }
+            )
+    return {"status": "ok", "as_of": now.isoformat(), "proposals": proposals, "skipped": skipped}

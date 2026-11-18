@@ -18,7 +18,7 @@ import json
 import sys
 from datetime import datetime, timedelta
 
-from . import execution, market_calendar
+from . import execution, market_calendar, sleeves
 from .config import settings
 
 ESCALATE_BEFORE_CLOSE = timedelta(minutes=10)
@@ -42,7 +42,11 @@ def check(now: datetime | None = None, engine: execution.ExecutionEngine | None 
     created = None
     if window["active"] and fresh:
         created = engine.flatten_eod(now=now)
-    positions = {s: row for s, row in engine.broker.positions().items() if abs(float(row.get("qty") or 0.0)) > 1e-9}
+    every = {s: row for s, row in engine.broker.positions().items() if abs(float(row.get("qty") or 0.0)) > 1e-9}
+    overnight = sleeves.overnight_symbols()
+    # Long positions of an overnight sleeve are meant to stay open; everything else must be flat by the close.
+    held = {s: row for s, row in every.items() if s in overnight and float(row.get("qty") or 0.0) > 0}
+    positions = {s: row for s, row in every.items() if s not in held}
     late = now >= close - ESCALATE_BEFORE_CLOSE
     known_flat = not fresh and _flat_since_last_snapshot(positions)
     critical = late and (bool(positions) or (not fresh and not known_flat))
@@ -61,6 +65,7 @@ def check(now: datetime | None = None, engine: execution.ExecutionEngine | None 
         "reason": reason,
         "critical": critical,
         "positions": positions,
+        "held_overnight": sorted(held),
         "state_age_seconds": age,
         "window": window,
         "flatten": created,

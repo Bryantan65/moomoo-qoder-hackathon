@@ -17,6 +17,31 @@
       "currency_note": "USD assumed for market_id 100; the API does not return a currency field"
     }
   },
+  "universe": [
+    "SPY",
+    "QQQ",
+    "IWM",
+    "DIA",
+    "XLK",
+    "XLF",
+    "XLE",
+    "XLV",
+    "XLY",
+    "XLP",
+    "XLI",
+    "XLU",
+    "SMH",
+    "TLT",
+    "IEF",
+    "GLD",
+    "SLV",
+    "USO",
+    "UUP",
+    "EFA",
+    "EEM",
+    "VNQ",
+    "HYG"
+  ],
   "execution": {
     "mode": "paper",
     "allow_order_submission": true,
@@ -43,6 +68,46 @@
       "QQQ"
     ],
     "note": "owner 2026-11-18: trend filter (ADX>20) and QQQ only (10-year backtest: A loses on SPY/IWM/DIA, works on QQQ)"
+  },
+  "sleeves": {
+    "note": "owner 2026-11-18 'build all NOW': A intraday on QQQ; DIP (RSI2) and TREND (SMA200) hold long positions overnight. Disjoint symbols; weights sum <= gross budget. See docs/IMPLEMENTATION_LOG.md Session 28.",
+    "A": {
+      "weight": 0.3
+    },
+    "DIP": {
+      "kind": "dip",
+      "weight": 0.35,
+      "symbols": [
+        "SPY",
+        "IWM",
+        "DIA",
+        "XLK",
+        "XLF",
+        "XLE",
+        "XLV",
+        "XLY",
+        "XLP",
+        "XLI",
+        "XLU",
+        "SMH"
+      ]
+    },
+    "TREND": {
+      "kind": "trend",
+      "weight": 0.35,
+      "symbols": [
+        "TLT",
+        "IEF",
+        "GLD",
+        "SLV",
+        "USO",
+        "UUP",
+        "EFA",
+        "EEM",
+        "VNQ",
+        "HYG"
+      ]
+    }
   },
   "prior_test_account": {
     "account_id": "5825020",
