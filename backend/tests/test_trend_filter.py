@@ -173,3 +173,27 @@ def test_live_params_come_from_config_and_the_deployed_config_enables_the_filter
     assert strat.live_params().trend_filter_adx is None
     deployed = json.loads((ROOT / "config" / "trading.json").read_text())
     assert deployed["strategy_a"]["trend_filter_adx"] == 20
+
+
+def test_strategy_a_symbols_come_from_config_and_stay_inside_the_universe(monkeypatch) -> None:
+    assert strat.live_symbols() == tuple(execution.settings.universe)  # no config -> whole universe
+    monkeypatch.setitem(execution.settings.raw, "strategy_a", {"symbols": ["QQQ", "NOT_IN_UNIVERSE"]})
+    assert strat.live_symbols() == ("QQQ",)
+    deployed = json.loads((ROOT / "config" / "trading.json").read_text())
+    assert deployed["strategy_a"]["symbols"] == ["QQQ"]
+
+
+def test_proposals_only_cover_configured_symbols(monkeypatch, clean_state) -> None:  # noqa: F811
+    monkeypatch.setitem(execution.settings.raw, "strategy_a", {"symbols": ["QQQ"]})
+    bars = scripted_bars()
+    frame = strat.build_features(bars, strat.Params())
+    newest_ts = int(frame["ts"].max())
+    last = frame[(frame["sigma"].notna()) & (frame["ts"] < newest_ts)].iloc[-1]
+    now = pd.Timestamp(int(last["ts"]) + 60, unit="s", tz="UTC").tz_convert(execution.NY)
+    real_build = strat.build_features
+    monkeypatch.setattr(
+        execution.strat, "build_features", lambda b, p, vwap_bars=None: real_build(b, p, vwap_bars)[lambda f: f["ts"] < newest_ts].copy()
+    )
+    result = _proposal_engine(monkeypatch, bars).proposals(capital=30_000.0, now=now)
+    assert {p["symbol"] for p in result["proposals"]} == {"QQQ"}
+    assert result["per_symbol_capital"] == pytest.approx(30_000.0)
