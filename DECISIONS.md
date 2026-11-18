@@ -204,6 +204,11 @@ Source: <https://www.moomoo.com/us/support/topic4_66> (fetched 2026-11-17).
   34% per symbol / 100% gross (no leverage); `assert-safe-flags` ceilings raised to match. Sizing is clipped to the gross
   budget for any universe size. risk.py limits (40% symbol cap, 100% gross, 2% daily loss, 15% drawdown halt) unchanged.
 
+- **QQQ only, owner decision 2026-11-18 ("build all NOW" after the 10-year research):** Strategy A trades only
+  `strategy_a.symbols` = QQQ. 10-year 30m backtest (2016-2026, research DB, read-only): A is negative on IWM, DIA, TLT,
+  GLD, XLE in every cost model and marginal on SPY; QQQ Sharpe 1.10 (2016-21) / 1.60 (2022-26) at the paper fee model,
+  0.89 (2022-26) at 2 bp slippage. Research details in docs/IMPLEMENTATION_LOG.md Session 27.
+
 ### Strategy B — AI News Hunter (shadow only)
 
 - Keeps news/sentiment as context; never triggers or vetoes a trade by itself.

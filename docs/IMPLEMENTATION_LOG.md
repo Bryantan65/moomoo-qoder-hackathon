@@ -1105,3 +1105,22 @@ Why: day 1 lost $91.85 on three correlated late shorts on a non-trending afterno
    unchanged); go-live guard ceilings 0.34/1.00 (dry-run: new guard accepts the new config, old guard refuses it, so
    both deploy together); `_proposal_capital` now uses min(symbol budget × N, gross) so a wider universe can never
    size past 100%. New test for the clip. 242 passed.
+
+## Session 27 — 10-year strategy research; Strategy A becomes QQQ-only (2026-11-18 SGT)
+
+Read-only research DB (scratch, never the live DB) from the quote-only CLI: daily bars 2005-2026 for 30 symbols,
+30m bars 2016-2026 for 12. Pre-registered textbook rules; train < 2022, test >= 2022; 2 bp/side stress cost.
+
+- **Strategy A over 10 years:** loses on IWM, DIA, TLT, GLD, XLE, AAPL, MSFT at any cost; SPY marginal; **QQQ works**
+  (Sharpe 1.10 / 1.60 at the paper fee model, -0.77 / 0.89 at 2 bp). A is highly cost-sensitive (~1 round trip/day).
+  Live entry cost measured on 2026-11-17 vs signal-bar close: SPY -2.0 bp, QQQ +8.3 bp, IWM +0.4 bp (n=3).
+- **Daily (hold overnight):** RSI2 dip-buying test Sharpe 1.18 (train 0.45); SMA200 trend 0.78; TSMOM long-only
+  0.79; SPY buy & hold 0.68 (DD -24.5%). Risk parity collapsed in 2022 (0.40), so the pre-registered combination rule
+  (which picked it) scored 0.63. Pairs trading, earnings drift (EPS surprise, 80 events), "big news day" follow/fade,
+  overnight-only: no edge.
+- **Intraday on volatile stocks:** opening-range breakout positive in both periods on TSLA (0.68 / 1.04) and NVDA
+  (0.50 / 0.79) at 2 bp; A on TSLA/NVDA/SMH strong only at low cost.
+- **Combination (post hoc, flagged):** A-QQQ + RSI2 + SMA200 + ORB TSLA + ORB NVDA: 0.91 (2016-21) / 1.67 (2022-26),
+  CAGR 9.0%, max DD -3.9% at 2 bp; components nearly uncorrelated. Lower execution cost lifts it toward ~1.9-2.0.
+- **Deployed:** `strategy_a.symbols = ["QQQ"]` (`live_symbols()`, proposals and sizing use it; never outside the
+  universe). 244 passed.

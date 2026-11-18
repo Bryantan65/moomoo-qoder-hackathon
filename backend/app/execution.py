@@ -1114,12 +1114,13 @@ class ExecutionEngine:
         calendar = market_calendar.session_for(now)
         ledger = _ledger_positions(self.account_id)
         params = strat.live_params()
-        per_symbol = capital / max(len(settings.universe), 1)
+        symbols = strat.live_symbols()
+        per_symbol = capital / max(len(symbols), 1)
         proposals: list[dict] = []
         stale: list[str] = []
         warming: list[str] = []
         trend: dict[str, dict] = {}
-        for symbol in settings.universe:
+        for symbol in symbols:
             bars = completed_bars(symbol, now)
             if bars.empty:
                 warming.append(symbol)
@@ -1573,5 +1574,5 @@ def _proposal_capital(engine: ExecutionEngine, now: datetime | None = None) -> f
     basis, _ = _day_equity(equity, now)
     limits = execution_limits()
     # Never hand out more than the gross budget, however many symbols the universe has.
-    allocation = min(limits["symbol_budget"] * len(settings.universe), limits["gross_budget"])
+    allocation = min(limits["symbol_budget"] * len(strat.live_symbols()), limits["gross_budget"])
     return basis * allocation * PROPOSAL_BUDGET_FILL

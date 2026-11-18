@@ -56,6 +56,16 @@ class Params:
         return costs.with_slippage(costs.get(self.cost_model), self.slippage_per_share)
 
 
+def live_symbols() -> tuple[str, ...]:
+    """Symbols Strategy A trades live: `strategy_a.symbols` from config, else the whole universe. Never outside it."""
+    from .config import settings
+
+    configured = (settings.raw.get("strategy_a") or {}).get("symbols")
+    if not configured:
+        return tuple(settings.universe)
+    return tuple(symbol for symbol in configured if symbol in settings.universe)
+
+
 def live_params() -> Params:
     """Parameters for live proposals and signals: defaults plus `strategy_a` from config/trading.json."""
     from .config import settings

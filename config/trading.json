@@ -39,7 +39,10 @@
   },
   "strategy_a": {
     "trend_filter_adx": 20,
-    "note": "owner decision 2026-11-18: new entries only on trend days (prior-session daily ADX(14) > 20); exits unaffected"
+    "symbols": [
+      "QQQ"
+    ],
+    "note": "owner 2026-11-18: trend filter (ADX>20) and QQQ only (10-year backtest: A loses on SPY/IWM/DIA, works on QQQ)"
   },
   "prior_test_account": {
     "account_id": "5825020",
