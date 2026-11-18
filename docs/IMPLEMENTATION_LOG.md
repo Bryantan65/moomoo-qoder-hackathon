@@ -1149,3 +1149,6 @@ Owner: "build all NOW" (after Session 27). Branch `sleeves-dip-trend`.
    no in-progress daily bar, decision-bar-only, DIP entry sizing and next-day exit, TREND entry, invalid config → no
    proposals, A weight cap, flatten keeps overnight longs but closes A/short, watchdog, early-close decision bar.
    258 passed.
+9. **Execution cost logging.** `paper_orders.reference_price` stores the price each ticket was decided on (signal-bar
+   close); `execution_costs()` / `GET /api/execution/costs` report fill vs reference in bp (positive = worse than the
+   backtest), per strategy; a summary is in `/api/execution`. Test with a buy and a sell. 259 passed.

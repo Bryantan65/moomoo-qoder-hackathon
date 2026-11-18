@@ -886,6 +886,11 @@ def execution_status() -> dict:
     return execution.execution_status()
 
 
+@app.get("/api/execution/costs")
+def execution_costs() -> dict:
+    return execution.execution_costs()
+
+
 @app.get("/api/execution/health")
 def execution_health() -> dict:
     status = execution.execution_status()

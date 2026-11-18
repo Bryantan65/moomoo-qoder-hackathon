@@ -609,3 +609,20 @@ def test_proposal_capital_never_exceeds_the_gross_budget(auto, monkeypatch) -> N
     assert execution._proposal_capital(engine, NOW) == pytest.approx(100_000 * 1.0 * execution.PROPOSAL_BUDGET_FILL)  # 102% clipped
     monkeypatch.setattr(execution, "settings", replace(execution.settings, universe=("SPY", "QQQ", "IWM", "TLT", "GLD")))
     assert execution._proposal_capital(engine, NOW) == pytest.approx(100_000 * 1.0 * execution.PROPOSAL_BUDGET_FILL)
+
+
+def test_execution_costs_compare_fills_with_the_decision_price(auto) -> None:
+    _bar("SPY", 100.0)
+    _bar("QQQ", 100.0)
+    _agent_state(positions={"QQQ": {"qty": 40, "avg_price": 100.0}})
+    engine = _engine()
+    engine.submit(_intent("SPY", "buy", qty=10, price=100.0, key="cost-buy"), now=NOW)
+    engine.submit(_intent("QQQ", "sell", qty=40, price=100.0, key="cost-sell"), now=NOW)
+    execution.claim_tickets("agent", now=NOW, engine=engine)
+    execution.record_report("cost-buy", {"status": "filled", "filled_qty": 10, "avg_price": 100.05, "broker_order_id": "B1"})
+    execution.record_report("cost-sell", {"status": "filled", "filled_qty": 40, "avg_price": 99.90, "broker_order_id": "S1"})
+    costs = execution.execution_costs()
+    by_key = {row["idempotency"]: row["cost_bp"] for row in costs["fills"]}
+    assert by_key == {"cost-buy": pytest.approx(5.0), "cost-sell": pytest.approx(10.0)}  # both paid vs the decision price
+    assert costs["n"] == 2 and costs["mean_bp"] == pytest.approx(7.5)
+    assert costs["by_strategy"]["A"]["n"] == 2
