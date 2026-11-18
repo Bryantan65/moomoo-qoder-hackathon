@@ -70,13 +70,13 @@
     "note": "owner 2026-11-18: trend filter (ADX>20) and QQQ only (10-year backtest: A loses on SPY/IWM/DIA, works on QQQ)"
   },
   "sleeves": {
-    "note": "owner 2026-11-18 'build all NOW': A intraday on QQQ; DIP (RSI2) and TREND (SMA200) hold long positions overnight. Disjoint symbols; weights sum <= gross budget. See docs/IMPLEMENTATION_LOG.md Session 28.",
+    "note": "owner 2026-11-18 'build all NOW': A intraday on QQQ; DIP (RSI2) and TREND (SMA200) hold long positions overnight. Disjoint symbols; weights sum <= gross budget. See docs/IMPLEMENTATION_LOG.md Session 28. SIP added 2026-11-18 (Session 29).",
     "A": {
-      "weight": 0.3
+      "weight": 0.25
     },
     "DIP": {
       "kind": "dip",
-      "weight": 0.35,
+      "weight": 0.33,
       "symbols": [
         "SPY",
         "IWM",
@@ -94,7 +94,7 @@
     },
     "TREND": {
       "kind": "trend",
-      "weight": 0.35,
+      "weight": 0.32,
       "symbols": [
         "TLT",
         "IEF",
@@ -107,12 +107,24 @@
         "VNQ",
         "HYG"
       ]
+    },
+    "SIP": {
+      "kind": "sip",
+      "weight": 0.1,
+      "max_names": 2,
+      "min_rvol": 1.5,
+      "min_confidence": 0.6,
+      "judgements": [
+        "genuine_surprise",
+        "partially_priced"
+      ],
+      "note": "owner 2026-11-18 'Yes, 10% budget': scout nominates, VPS price+volume confirms, long-only, stop at first-bar low, intraday"
     }
   },
   "allocator": {
-    "enabled": false,
+    "enabled": true,
     "cutoff_et": "09:25",
-    "note": "shadow until the owner enables it (docs/ai-agents.md phase 3); clamp [0.5x,1.5x] of sleeve weights, sum <= 1"
+    "note": "owner 2026-11-18 'Yes, switch on': live from its first valid run; clamp [0.5x,1.5x] of A/DIP/TREND defaults, sum <= 1 - SIP weight"
   },
   "prior_test_account": {
     "account_id": "5825020",

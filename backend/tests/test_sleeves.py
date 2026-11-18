@@ -129,7 +129,7 @@ def test_deployed_config_is_a_valid_sleeve_setup(monkeypatch) -> None:
         monkeypatch.setattr(module, "settings", new)
     active, problems = sleeves.configured(deployed["execution"]["limits"]["gross_budget"])
     assert problems == []
-    assert {s.key for s in active} == {"A", "DIP", "TREND"}
+    assert {s.key for s in active} == {"A", "DIP", "TREND", "SIP"}
     assert "QQQ" not in sleeves.overnight_symbols()      # A owns QQQ and stays intraday
     assert all(not s.overnight or s.kind in {"dip", "trend"} for s in active)
 
