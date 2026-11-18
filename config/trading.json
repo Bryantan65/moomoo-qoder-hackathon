@@ -109,6 +109,11 @@
       ]
     }
   },
+  "allocator": {
+    "enabled": false,
+    "cutoff_et": "09:25",
+    "note": "shadow until the owner enables it (docs/ai-agents.md phase 3); clamp [0.5x,1.5x] of sleeve weights, sum <= 1"
+  },
   "prior_test_account": {
     "account_id": "5825020",
     "market_id": 100,

@@ -1152,3 +1152,14 @@ Owner: "build all NOW" (after Session 27). Branch `sleeves-dip-trend`.
 9. **Execution cost logging.** `paper_orders.reference_price` stores the price each ticket was decided on (signal-bar
    close); `execution_costs()` / `GET /api/execution/costs` report fill vs reference in bp (positive = worse than the
    backtest), per strategy; a summary is in `/api/execution`. Test with a buy and a sell. 259 passed.
+10. **AI-agent intake, phase 0 of docs/ai-agents.md (shadow).** `ai_agents.py`: strict pydantic models for `sip.v1`
+    (scout) and `alloc.v1` (allocator), `extra="forbid"` at every level so routing fields are rejected; append-only
+    tables `stocks_in_play_runs` / `allocator_decisions` that also store rejected payloads (reasons are field
+    locations, never values); duplicate/409 handling; NYSE trading-date check; a `genuine_surprise` without a source
+    published after the prior close is downgraded to `unclear`. Allocator clamp [0.5x, 1.5x] of sleeve weights, sum
+    > 1 → defaults, once per day, 09:25 ET cutoff. `allocator.enabled=false` (shadow): sleeves ignore it until the
+    owner enables it. Endpoints: POST/GET `/api/intelligence/stocks-in-play`, POST `/api/allocator/weights`,
+    GET `/api/allocator/context` (+ GET `/api/allocator/weights`), token `INTEL_AGENT_TOKEN` via `X-Intel-Token`.
+    **Deviation from the spec:** one intel token for both agents behind the existing restricted `qoder-agent` Caddy
+    login (its matcher gains the three paths) instead of two new logins, so only one new vault secret is needed.
+    No execution or risk import (test). 11 new tests; 270 passed.
