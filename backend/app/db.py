@@ -390,6 +390,8 @@ def init_db(path: Path | None = None) -> None:
             ("claimed_by", "TEXT"),
             ("claimed_at", "TEXT"),
             ("lease_expires_at", "TEXT"),
+            # Price the strategy decided on (signal-bar close); fill vs this = live execution cost
+            ("reference_price", "REAL"),
         ):
             if column not in order_columns:
                 conn.execute(f"ALTER TABLE paper_orders ADD COLUMN {column} {ddl}")

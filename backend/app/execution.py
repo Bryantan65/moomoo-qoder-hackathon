@@ -841,8 +841,8 @@ class ExecutionEngine:
             try:
                 conn.execute(
                     "INSERT INTO paper_orders(idempotency, strategy, symbol, side, qty, order_type, limit_price, status, "
-                    "request_json, response_json, created_at, updated_at, account_id, error, ticket_expires_at) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "request_json, response_json, created_at, updated_at, account_id, error, ticket_expires_at, "
+                    "reference_price) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         intent.idempotency,
                         intent.strategy,
@@ -859,6 +859,7 @@ class ExecutionEngine:
                         self.account_id,
                         error,
                         ticket_expires_at,
+                        intent.price if intent.price and intent.price > 0 else None,
                     ),
                 )
             except Exception:
@@ -1250,6 +1251,31 @@ def heartbeat(now: datetime | None = None) -> None:
     _set_state("execution.last_tick", _ny_today(now).isoformat())
 
 
+def execution_costs(limit: int = 200) -> dict:
+    """Live execution cost per filled ticket: fill vs the price the strategy decided on, in basis points.
+    Positive = worse than the backtest assumption (paid up on buys, sold lower on sells)."""
+    with session() as conn:
+        rows = [dict(r) for r in conn.execute(
+            "SELECT idempotency, strategy, symbol, side, filled_qty, avg_fill_price, reference_price, updated_at "
+            "FROM paper_orders WHERE status IN ('filled','partially_filled') AND reference_price > 0 "
+            "AND avg_fill_price > 0 ORDER BY id DESC LIMIT ?", (limit,))]
+    for row in rows:
+        sign = 1.0 if row["side"] == "buy" else -1.0
+        row["cost_bp"] = round(sign * (row["avg_fill_price"] - row["reference_price"]) / row["reference_price"] * 1e4, 2)
+    by_strategy: dict[str, list[float]] = defaultdict(list)
+    for row in rows:
+        by_strategy[row["strategy"]].append(row["cost_bp"])
+    summary = {k: {"n": len(v), "mean_bp": round(sum(v) / len(v), 2)} for k, v in by_strategy.items()}
+    every = [row["cost_bp"] for row in rows]
+    return {
+        "n": len(every),
+        "mean_bp": round(sum(every) / len(every), 2) if every else None,
+        "by_strategy": summary,
+        "backtest_assumption_bp": 2.0,
+        "fills": rows,
+    }
+
+
 def execution_status() -> dict:
     engine = get_engine()
     with session() as conn:
@@ -1285,6 +1311,7 @@ def execution_status() -> dict:
         "positions": ledger,
         "reconciliation": recon_row,
         "recent_decisions": denied,
+        "costs": {k: v for k, v in execution_costs().items() if k != "fills"},
         "note": (
             "Delivery is disabled. The engine evaluates and records, but no ticket is dispatchable and no order is sent."
             if not settings.delivery_enabled
