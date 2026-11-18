@@ -71,6 +71,12 @@ def configured(gross_budget: float = 1.0) -> tuple[list[Sleeve], list[str]]:
             if symbol in owners:
                 problems.append(f"{symbol} owned by both {owners[symbol]} and {sleeve.key}")
             owners[symbol] = sleeve.key
+    if not problems:
+        from . import ai_agents  # allocator weights apply only when enabled, clamped, for today's session
+
+        tilted = ai_agents.applied_weights()
+        if tilted:
+            sleeves = [Sleeve(s.key, s.kind, s.symbols, tilted.get(s.key, s.weight)) for s in sleeves]
     total = sum(s.weight for s in sleeves)
     if total > gross_budget + 1e-9:
         problems.append(f"sleeve weights sum {total:.2f} > gross budget {gross_budget:.2f}")

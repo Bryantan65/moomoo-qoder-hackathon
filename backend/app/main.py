@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import secrets
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -8,13 +9,14 @@ from typing import Annotated, Any
 
 import logging
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import JSONResponse
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import accounts, backtests, broker_sync, cloud_schedule, enhanced_momentum, execution, market_calendar, market_data, market_intelligence, moomoo, news_hunter, risk, signal_runner, strategy_noise_band as strat, watchdog
+from . import accounts, ai_agents, backtests, broker_sync, cloud_schedule, enhanced_momentum, execution, market_calendar, market_data, market_intelligence, moomoo, news_hunter, risk, signal_runner, strategy_noise_band as strat, watchdog
 from .config import settings
 from .db import init_db, session
 
@@ -884,6 +886,42 @@ def check_order(request: OrderCheckRequest) -> dict:
 @app.get("/api/execution")
 def execution_status() -> dict:
     return execution.execution_status()
+
+
+def require_intel_token(x_intel_token: str | None = Header(default=None)) -> None:
+    """Scout/Allocator intake (docs/ai-agents.md). Separate from the execution agent token; 503 when unset."""
+    expected = os.environ.get("INTEL_AGENT_TOKEN", "")
+    if not expected:
+        raise HTTPException(status_code=503, detail="AI agent intake is disabled: set INTEL_AGENT_TOKEN on the server")
+    if not x_intel_token or not secrets.compare_digest(x_intel_token, expected):
+        raise HTTPException(status_code=401, detail="Invalid or missing intel token")
+
+
+@app.post("/api/intelligence/stocks-in-play", dependencies=[Depends(require_intel_token)])
+def post_stocks_in_play(payload: dict = Body(...)) -> JSONResponse:
+    code, body = ai_agents.submit_stocks_in_play(payload)
+    return JSONResponse(status_code=code, content=body)
+
+
+@app.get("/api/intelligence/stocks-in-play")
+def get_stocks_in_play() -> dict:
+    return ai_agents.latest_stocks_in_play()
+
+
+@app.post("/api/allocator/weights", dependencies=[Depends(require_intel_token)])
+def post_allocator_weights(payload: dict = Body(...)) -> JSONResponse:
+    code, body = ai_agents.submit_allocation(payload)
+    return JSONResponse(status_code=code, content=body)
+
+
+@app.get("/api/allocator/context", dependencies=[Depends(require_intel_token)])
+def get_allocator_context() -> dict:
+    return ai_agents.allocator_context()
+
+
+@app.get("/api/allocator/weights")
+def get_allocator_weights() -> dict:
+    return ai_agents.allocator_context()
 
 
 @app.get("/api/execution/costs")
