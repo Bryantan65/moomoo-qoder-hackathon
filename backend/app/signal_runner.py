@@ -162,6 +162,54 @@ def _refresh_bars(symbols: list[str], now: datetime) -> dict:
     return {"status": status, "attempted_at": _iso(now), "rows": rows, "errors": errors}
 
 
+DAILY_REFRESH_KEY = "signal_runner.daily_refresh"
+SLEEVE_REFRESH_WINDOW_SECONDS = 10 * 60
+
+
+def _refresh_sleeve_bars(now: datetime) -> dict:
+    """Bars for the overnight sleeves (DIP/TREND). Daily bars once per day; the 30m decision bar only on the run
+    right after it closes. Failures are reported per symbol; a missing bar simply means no decision that day."""
+    from . import sleeves
+
+    symbols = sorted(sleeves.overnight_symbols())
+    if not symbols:
+        return {"status": "none"}
+    result: dict = {"daily": {}, "intraday": {}, "errors": {}}
+    today = now.date().isoformat()
+    with session() as conn:
+        row = conn.execute("SELECT value FROM system_state WHERE key=?", (DAILY_REFRESH_KEY,)).fetchone()
+    if not row or row["value"] != today:
+        for symbol in symbols:
+            try:
+                result["daily"][symbol] = market_data.import_daily(symbol)
+            except Exception as exc:  # noqa: BLE001 - reported, never hidden
+                result["errors"][f"{symbol}:1d"] = str(exc)[:200]
+        if not any(key.endswith(":1d") for key in result["errors"]):
+            with session() as conn:
+                conn.execute(
+                    "INSERT INTO system_state(key, value, updated_at) VALUES (?,?,?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+                    (DAILY_REFRESH_KEY, today, _iso(now)),
+                )
+    label = sleeves.decision_bar_ts(now)
+    if label is not None and 0 <= int(now.timestamp()) - label < SLEEVE_REFRESH_WINDOW_SECONDS:
+        for symbol in symbols:
+            try:
+                result["intraday"][symbol] = market_data.import_intraday(symbol, "30m", max_pages=1)
+            except Exception as exc:  # noqa: BLE001
+                result["errors"][f"{symbol}:30m"] = str(exc)[:200]
+    result["status"] = "partial" if result["errors"] else "ok"
+    return result
+
+
+def _default_symbols() -> list[str]:
+    """Strategy A snapshots: its live symbols plus the original three ETFs (dashboard continuity)."""
+    from . import strategy_noise_band as strat
+
+    wanted = [*strat.live_symbols(), "SPY", "QQQ", "IWM"]
+    return [s for s in dict.fromkeys(wanted) if s in settings.universe]
+
+
 def run_once(now: datetime | None = None, symbols: list[str] | None = None, refresh: bool = True) -> dict:
     """Evaluate the universe once. Returns a JSON-serialisable summary; never raises for expected states."""
     now = (now or datetime.now(market_calendar.NY))
@@ -169,7 +217,7 @@ def run_once(now: datetime | None = None, symbols: list[str] | None = None, refr
         now = now.replace(tzinfo=market_calendar.NY)
     now = now.astimezone(market_calendar.NY)
     calendar = market_calendar.session_for(now)
-    symbols = symbols or list(settings.universe)
+    symbols = symbols or _default_symbols()
 
     if not _acquire_lock():
         return {"status": "locked", "detail": "another signal run holds the lock", "evaluated_at": _iso(now)}
@@ -207,6 +255,7 @@ def run_once(now: datetime | None = None, symbols: list[str] | None = None, refr
             if refresh
             else {"status": "skipped", "detail": "refresh not requested; cached bars only"}
         )
+        sleeve_refresh = _refresh_sleeve_bars(now) if refresh else {"status": "skipped"}
         snapshots = [_snapshot(symbol, now) for symbol in symbols]
         ready = [snap for snap in snapshots if snap.get("status") == "ready"]
         fresh = [snap for snap in ready if snap.get("fresh")]
@@ -265,6 +314,7 @@ def run_once(now: datetime | None = None, symbols: list[str] | None = None, refr
             "signals_recorded": new_signals,
             "stale": stale,
             "refresh": refresh_result,
+            "sleeve_refresh": sleeve_refresh,
             "symbols": snapshots,
             "session": calendar.to_dict(),
             "execution": "disabled; no order was evaluated or sent",

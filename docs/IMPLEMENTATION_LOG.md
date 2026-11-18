@@ -1124,3 +1124,28 @@ Read-only research DB (scratch, never the live DB) from the quote-only CLI: dail
   CAGR 9.0%, max DD -3.9% at 2 bp; components nearly uncorrelated. Lower execution cost lifts it toward ~1.9-2.0.
 - **Deployed:** `strategy_a.symbols = ["QQQ"]` (`live_symbols()`, proposals and sizing use it; never outside the
   universe). 244 passed.
+
+## Session 28 — Overnight DIP and TREND sleeves; AI-agent specification (2026-11-18 SGT)
+
+Owner: "build all NOW" (after Session 27). Branch `sleeves-dip-trend`.
+
+1. `daily_strategies.py`: RSI(2) dip-buying and SMA(200) trend as pure functions over daily closes, plus `replay()`.
+   Parity test: identical positions to the research script's loop on three random walks.
+2. `sleeves.py`: config parsing and validation (kind, weight, universe membership, disjoint symbols, weight sum vs
+   gross budget). Any problem → no sleeves, no overnight exemption, A keeps pre-sleeve sizing (fail closed).
+   `decision_bar_ts()` is calendar-anchored (15:30, 12:30 on early closes).
+3. `execution.py`: `daily_closes()` = completed prior-session daily closes + today's decision-bar close (never an
+   in-progress daily bar; only when that bar is the newest completed one); `daily_sleeve_proposals()` sizes per slot
+   (start-of-day equity × gross × weight × 0.95 / N), idempotency `{SLEEVE}-{enter|exit}-{SYM}-{date}`, long-only;
+   `run_cycle` submits A + sleeve proposals through the same `submit()` checks; A capital capped by its weight;
+   `flatten_eod` keeps overnight-sleeve longs (`held_overnight`) and still closes A, unknown and short positions.
+4. `flatten_watch.py`: overnight-sleeve longs are not "open at the close"; anything else still escalates.
+5. `signal_runner.py`: daily bars for sleeve symbols once per day; their 30m decision bar on the run right after it
+   closes (15:31). A snapshots default to A symbols + SPY/QQQ/IWM. Still no execution import.
+6. Config: universe 23 symbols; `sleeves` A 0.30 / DIP 0.35 / TREND 0.35.
+7. `docs/ai-agents.md`: specification (not implemented) for a Stocks-in-Play Scout and a bounded Allocator as Qoder
+   Cloud agents, read-only SkillHub skills, proposed endpoints, clamp, failure modes, phased rollout.
+8. Tests: `tests/test_sleeves.py` (14): rule parity, warm-up, config validation/fail-closed, deployed config valid,
+   no in-progress daily bar, decision-bar-only, DIP entry sizing and next-day exit, TREND entry, invalid config → no
+   proposals, A weight cap, flatten keeps overnight longs but closes A/short, watchdog, early-close decision bar.
+   258 passed.

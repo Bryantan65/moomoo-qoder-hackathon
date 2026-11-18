@@ -209,6 +209,21 @@ Source: <https://www.moomoo.com/us/support/topic4_66> (fetched 2026-11-17).
   GLD, XLE in every cost model and marginal on SPY; QQQ Sharpe 1.10 (2016-21) / 1.60 (2022-26) at the paper fee model,
   0.89 (2022-26) at 2 bp slippage. Research details in docs/IMPLEMENTATION_LOG.md Session 27.
 
+### Overnight sleeves — DIP and TREND (owner: "build all NOW", 2026-11-18)
+
+- `config/trading.json → sleeves`: A (QQQ, intraday, weight 0.30), DIP (RSI(2) dip-buying on SPY, IWM, DIA and nine
+  sector ETFs, weight 0.35), TREND (SMA(200) on TLT, IEF, GLD, SLV, USO, UUP, EFA, EEM, VNQ, HYG, weight 0.35).
+  Disjoint symbols; weights sum to the 100% gross budget; execution budgets and risk.py still cap every order.
+- **Policy change:** long positions of DIP/TREND are held overnight; the close flatten and the flatten watchdog exempt
+  them. Everything else (A, unknown positions, any short) is still flat by the close. Invalid sleeve config → no
+  overnight exemption at all (fail closed).
+- One decision per session on the bar ending 30 minutes before the close (15:30 ET; 12:30 on early closes), executed
+  by the 15:33 agent run. Long-only. Shared rule module `daily_strategies.py` (research and live), textbook defaults.
+- Evidence (research DB, 2 bp/side): DIP Sharpe 0.45 (2016-21) / 1.19 (2022-26), DD -3.6%; TREND 0.62 / 0.72;
+  live-shaped mix with A-QQQ 0.45 / 1.37, DD -4.2%. The mix was chosen after seeing results; treat as provisional.
+- ORB on TSLA/NVDA deferred: with stops checked only at 30m closes it degrades (TSLA 0.58/0.67, DD -46%; NVDA
+  0.19/0.36). It moves to the AI-scout phase (docs/ai-agents.md).
+
 ### Strategy B — AI News Hunter (shadow only)
 
 - Keeps news/sentiment as context; never triggers or vetoes a trade by itself.
