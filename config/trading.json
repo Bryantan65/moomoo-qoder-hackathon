@@ -24,9 +24,9 @@
     "automation_enabled": true,
     "adapter": "mcp_ticket",
     "limits": {
-      "symbol_budget": 0.1,
-      "gross_budget": 0.3,
-      "note": "owner starter budgets 2026-11-18; config can only tighten execution.EXECUTION_LIMITS"
+      "symbol_budget": 0.34,
+      "gross_budget": 1.0,
+      "note": "owner 2026-11-18: 100% total (33% per symbol); config can only tighten execution.EXECUTION_LIMITS (0.38/1.00)"
     },
     "dispatch": {
       "ticket_ttl_seconds": 600,

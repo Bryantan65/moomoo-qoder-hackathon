@@ -1101,3 +1101,7 @@ Why: day 1 lost $91.85 on three correlated late shorts on a non-trending afterno
    installed on the VPS checkout; no frontend file changed.
 5. **Found, not fixed:** Strategy C (`enhanced_momentum.add_regime_features`) raises `KeyError: 'bar_index'` since
    acb1cd6 removed that column from `build_features`; its tests do not exercise the real feature path.
+6. **Size raised to 100% gross (owner: "100% total (Recommended)").** `execution.limits` 0.34/1.00 (code caps 0.38/1.00
+   unchanged); go-live guard ceilings 0.34/1.00 (dry-run: new guard accepts the new config, old guard refuses it, so
+   both deploy together); `_proposal_capital` now uses min(symbol budget × N, gross) so a wider universe can never
+   size past 100%. New test for the clip. 242 passed.

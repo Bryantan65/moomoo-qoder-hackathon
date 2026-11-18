@@ -4,7 +4,7 @@
 # SAFE MODE (default): no go-live approval file. Orders and automation must be off, the agent token empty.
 # GO-LIVE MODE: /etc/trading-desk/go-live.approved exists, is a regular file owned by root and not writable by
 #   anyone else. Paper delivery through MCP tickets is then allowed, but only on account 5829922, adapter
-#   mcp_ticket, mode paper, starter budgets <= 10% per symbol / 30% gross, and a strong agent token.
+#   mcp_ticket, mode paper, budgets <= 34% per symbol / 100% gross (owner 2026-11-18), and a strong agent token.
 #   `live` mode is never allowed. Remove the file (and restore the flags) to return to SAFE MODE.
 set -eu
 CONFIG=/opt/trading-desk/app/config/trading.json
@@ -45,12 +45,12 @@ if e.get("mode") != "paper": problems.append(f"mode={e.get('mode')!r} (only 'pap
 if e.get("adapter", "mcp_ticket") != "mcp_ticket": problems.append(f"adapter={e.get('adapter')!r} (only 'mcp_ticket')")
 if e.get("allow_order_submission") is not True: problems.append("allow_order_submission must be true")
 try:
-    if float(limits["symbol_budget"]) > 0.10: problems.append(f"symbol_budget {limits['symbol_budget']} > 0.10")
-    if float(limits["gross_budget"]) > 0.30: problems.append(f"gross_budget {limits['gross_budget']} > 0.30")
+    if float(limits["symbol_budget"]) > 0.34: problems.append(f"symbol_budget {limits['symbol_budget']} > 0.34")
+    if float(limits["gross_budget"]) > 1.00: problems.append(f"gross_budget {limits['gross_budget']} > 1.00 (no leverage)")
 except (KeyError, TypeError, ValueError):
     problems.append("limits.symbol_budget and limits.gross_budget are required")
 for p in problems: print("  " + p, file=sys.stderr)
 sys.exit(1 if problems else 0)
 PY
 supervised=$(/opt/trading-desk/venv/bin/python -c 'import json,sys; e=json.load(open(sys.argv[1]))["execution"]; print("supervised" if e.get("require_human_approval", True) else "automatic")' "$CONFIG")
-echo "GO-LIVE flags verified: paper via MCP tickets, account 5829922, budgets <=10%/30%, ${supervised} ($(head -c 120 "$APPROVAL" | tr '\n' ' '))"
+echo "GO-LIVE flags verified: paper via MCP tickets, account 5829922, budgets <=34%/100%, ${supervised} ($(head -c 120 "$APPROVAL" | tr '\n' ' '))"

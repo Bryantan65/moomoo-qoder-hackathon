@@ -40,10 +40,10 @@ Idempotency keys: Strategy A `A-{action}-{symbol}-{bar_ts}`; flatten `eod-{date}
 
 ## Exposure limits (owner starter budgets)
 
-`config/trading.json → execution.limits`: **10% per symbol, 30% gross**, measured against equity, worst case over
+`config/trading.json → execution.limits`: **34% per symbol, 100% gross** (owner 2026-11-18; starter was 10%/30%), measured against equity, worst case over
 broker positions plus every unfilled open ticket (buy legs and sell legs separately). Config can only tighten
 `EXECUTION_LIMITS`. Exposure-reducing orders are never blocked by a budget. One open ticket per symbol. Strategy A
-sizing gets `start-of-day equity × budget × N × 0.95` so a full allocation fits the strict cap; start-of-day
+sizing gets `start-of-day equity × min(budget × N, gross) × 0.95` so a full allocation fits the strict cap; start-of-day
 equity is fixed before the session's first decision (prior-day equity, AGENTS.md rule 15). `risk.py` limits
 (40% symbol cap, 100% gross, 2% daily loss, 15% drawdown halt, kill switch, data staleness) all still apply.
 

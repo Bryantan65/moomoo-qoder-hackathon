@@ -1561,7 +1561,7 @@ PROPOSAL_BUDGET_FILL = 0.95  # size to 95% of the per-symbol budget so price dri
 def _proposal_capital(engine: ExecutionEngine, now: datetime | None = None) -> float:
     """Capital handed to Strategy A so that each symbol's allocation equals its execution budget.
 
-    `proposals()` splits capital equally across the universe, so capital = basis x budget x N x fill.
+    `proposals()` splits capital equally across the universe, so capital = basis x min(budget x N, gross) x fill.
     The basis is the session's start-of-day equity (fixed before the session's first decision, i.e. prior-day
     equity; AGENTS.md rule 15), not intraday equity.
     """
@@ -1571,5 +1571,7 @@ def _proposal_capital(engine: ExecutionEngine, now: datetime | None = None) -> f
     if equity <= 0:
         return 0.0
     basis, _ = _day_equity(equity, now)
-    budget = execution_limits()["symbol_budget"]
-    return basis * budget * len(settings.universe) * PROPOSAL_BUDGET_FILL
+    limits = execution_limits()
+    # Never hand out more than the gross budget, however many symbols the universe has.
+    allocation = min(limits["symbol_budget"] * len(settings.universe), limits["gross_budget"])
+    return basis * allocation * PROPOSAL_BUDGET_FILL
