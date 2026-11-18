@@ -1077,3 +1077,31 @@ Recorded from the VPS database and API log. Paper account 5829922; nothing was e
    snapshot was older than 180 s and it escalated although the account was flat. An old snapshot now confirms flat
    when it showed no positions, no ticket is open and no fill was reported after it. It still escalates when the
    snapshot shows positions, a ticket is open, or a fill came later (the stale-state test now has a later fill). 234 passed.
+
+## Session 26 — Strategy A trend-day filter (2026-11-18 SGT, branch `strategy-a-trend-filter`, not deployed)
+
+Why: day 1 lost $91.85 on three correlated late shorts on a non-trending afternoon. Owner asked for a review.
+
+1. **Screening (read-only, scratch script, VPS bar cache, 2025-11-19 → 2026-11-17).** Seven variants on the engine's
+   own `build_features`/`decide_bar`/cost model (trade counts reproduced the engine exactly). "No entries after
+   15:00/14:30" did not help (Sharpe 1.01 → 0.97/0.88) and was dropped. A trend-day filter (prior-session ADX(14) > 20)
+   was best and consistent in both halves. Exiting ~15:30 (as live does) beat the 16:00 backtest exit.
+2. **Implementation.** `prior_session_adx` (Wilder, daily H/L/C from the same complete sessions as the bands, shifted
+   one session, NaN for the first 28 sessions) → `adx_prev` feature. `entries_allowed()` fails closed on unknown ADX.
+   `decide_bar(..., allow_entries=)` drops entries and same-bar reversals, never exits; the backtest and the live
+   proposal path both call it (parity kept). `live_params()` reads `strategy_a` from config; proposals report
+   `trend_filter` per symbol and say in `reason` when it blocked entries; snapshots expose `adx_prev`/`entries_allowed`.
+3. **Real-engine confirmation** (equal-weight portfolio): Sharpe 0.64 → 1.19, max DD −3.44% → −1.51%, halves
+   0.31 → 1.13 and 0.88 → 1.25. Per symbol: SPY −0.19 → −0.02, QQQ 1.36 → 1.32, IWM 0.23 → 0.87 (IWM max DD −10.9% → −4.5%).
+   On 2026-11-17 the filter would have allowed only QQQ (ADX 28.3; SPY 13.5, IWM 19.0): about −$43 instead of −$92.
+4. **Tests** `tests/test_trend_filter.py` (7): warm-up fails closed, trend vs random-walk separation, **no lookahead**
+   (rewriting today's bars or dropping later sessions leaves today's gate unchanged), threshold edges, entries/reversals
+   dropped but exits kept, backtest enters only on gated days and is unchanged with the filter off, proposals block
+   entries yet still propose the close exit, config wiring. 241 passed. `npx tsc -b` not run: TypeScript is not
+   installed on the VPS checkout; no frontend file changed.
+5. **Found, not fixed:** Strategy C (`enhanced_momentum.add_regime_features`) raises `KeyError: 'bar_index'` since
+   acb1cd6 removed that column from `build_features`; its tests do not exercise the real feature path.
+6. **Size raised to 100% gross (owner: "100% total (Recommended)").** `execution.limits` 0.34/1.00 (code caps 0.38/1.00
+   unchanged); go-live guard ceilings 0.34/1.00 (dry-run: new guard accepts the new config, old guard refuses it, so
+   both deploy together); `_proposal_capital` now uses min(symbol budget × N, gross) so a wider universe can never
+   size past 100%. New test for the clip. 242 passed.

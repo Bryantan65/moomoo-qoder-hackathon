@@ -1113,11 +1113,12 @@ class ExecutionEngine:
             return {"status": "unavailable", "reason": "preflight failed; verify the paper account through the agent", "proposals": [], "preflight": preflight}
         calendar = market_calendar.session_for(now)
         ledger = _ledger_positions(self.account_id)
-        params = strat.Params()
+        params = strat.live_params()
         per_symbol = capital / max(len(settings.universe), 1)
         proposals: list[dict] = []
         stale: list[str] = []
         warming: list[str] = []
+        trend: dict[str, dict] = {}
         for symbol in settings.universe:
             bars = completed_bars(symbol, now)
             if bars.empty:
@@ -1134,6 +1135,10 @@ class ExecutionEngine:
                 stale.append(symbol)
                 continue
             position = float(ledger.get(symbol, {}).get("qty") or 0.0)
+            trend[symbol] = {
+                "adx_prev": None if pd.isna(last["adx_prev"]) else round(float(last["adx_prev"]), 2),
+                "entries_allowed": strat.entries_allowed(last["adx_prev"], params),
+            }
             qty_for_day = strat._size_for_day(params, per_symbol, float(last["session_open"]), float(last["session_vol"]) if pd.notna(last["session_vol"]) else None)
             actions = strat.decide_bar(
                 close=float(last["close"]),
@@ -1145,6 +1150,7 @@ class ExecutionEngine:
                 qty_for_day=qty_for_day,
                 mode=params.mode,
                 allow_same_bar_reversal=params.allow_same_bar_reversal,
+                allow_entries=strat.entries_allowed(last["adx_prev"], params),
             )
             regular = calendar.phase == "open" and now < calendar.entry_cutoff
             for action in actions:
@@ -1178,6 +1184,8 @@ class ExecutionEngine:
                             "position": position,
                             "qty_for_day": qty_for_day,
                             "bar_age_seconds": age,
+                            "adx_prev": None if pd.isna(last["adx_prev"]) else round(float(last["adx_prev"]), 2),
+                            "trend_filter_adx": params.trend_filter_adx,
                         },
                     }
                 )
@@ -1193,6 +1201,9 @@ class ExecutionEngine:
         else:
             status = "none"
             reason = f"no action from the Strategy A rules in the {calendar.phase} session"
+            blocked = [sym for sym, info in trend.items() if not info["entries_allowed"]]
+            if blocked:
+                reason += f"; trend filter: no new entries in {', '.join(blocked)} (ADX <= {params.trend_filter_adx})"
         return {
             "status": status,
             "reason": reason,
@@ -1202,6 +1213,7 @@ class ExecutionEngine:
             "per_symbol_capital": per_symbol,
             "stale": stale,
             "warming_up": warming,
+            "trend_filter": {"threshold": params.trend_filter_adx, "symbols": trend},
             "proposals": proposals,
         }
 
@@ -1549,7 +1561,7 @@ PROPOSAL_BUDGET_FILL = 0.95  # size to 95% of the per-symbol budget so price dri
 def _proposal_capital(engine: ExecutionEngine, now: datetime | None = None) -> float:
     """Capital handed to Strategy A so that each symbol's allocation equals its execution budget.
 
-    `proposals()` splits capital equally across the universe, so capital = basis x budget x N x fill.
+    `proposals()` splits capital equally across the universe, so capital = basis x min(budget x N, gross) x fill.
     The basis is the session's start-of-day equity (fixed before the session's first decision, i.e. prior-day
     equity; AGENTS.md rule 15), not intraday equity.
     """
@@ -1559,5 +1571,7 @@ def _proposal_capital(engine: ExecutionEngine, now: datetime | None = None) -> f
     if equity <= 0:
         return 0.0
     basis, _ = _day_equity(equity, now)
-    budget = execution_limits()["symbol_budget"]
-    return basis * budget * len(settings.universe) * PROPOSAL_BUDGET_FILL
+    limits = execution_limits()
+    # Never hand out more than the gross budget, however many symbols the universe has.
+    allocation = min(limits["symbol_budget"] * len(settings.universe), limits["gross_budget"])
+    return basis * allocation * PROPOSAL_BUDGET_FILL

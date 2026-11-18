@@ -192,6 +192,18 @@ Source: <https://www.moomoo.com/us/support/topic4_66> (fetched 2026-11-17).
 - Results are reported as measured (no tuning on the evaluation window). Current sample: QQQ long/short +6.23% (Sharpe
   0.73); equal-capital portfolio +4.40% vs buy & hold +10.56%. Every variant trails buy & hold on this sample.
 
+- **Trend-day filter, owner decision 2026-11-18 ("lets do trend filter first"; deploy: "Do all four"):** new entries
+  only when the symbol's daily ADX(14), computed from completed prior sessions, is above 20; exits, stops and the
+  close flatten are never filtered; unknown ADX (warm-up) blocks entries. Enabled by `strategy_a.trend_filter_adx` in
+  `config/trading.json`; the paper default (`None`) is unchanged. Standard textbook threshold, not tuned. Evidence
+  (engine v2, 2025-11-19 → 2026-11-17, equal-weight SPY/QQQ/IWM): Sharpe 0.64 → 1.19, max DD −3.44% → −1.51%, both
+  halves improved (0.31 → 1.13, 0.88 → 1.25). One year of data; 7 variants were screened, so treat as provisional.
+
+- **Size raised, owner decision 2026-11-18 ~11:00 SGT (verbatim):** "Actually why are we doing such small amounts? Why
+  can't we use 100% of our money? Do all four." Answer to the sizing question: "100% total (Recommended)". Budgets
+  34% per symbol / 100% gross (no leverage); `assert-safe-flags` ceilings raised to match. Sizing is clipped to the gross
+  budget for any universe size. risk.py limits (40% symbol cap, 100% gross, 2% daily loss, 15% drawdown halt) unchanged.
+
 ### Strategy B — AI News Hunter (shadow only)
 
 - Keeps news/sentiment as context; never triggers or vetoes a trade by itself.

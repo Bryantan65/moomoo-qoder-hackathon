@@ -596,3 +596,16 @@ def test_flatten_watch_still_escalates_an_old_snapshot_with_positions_or_activit
     assert out["status"] == "approved_pending_dispatch"  # an open ticket: positions may have changed
     _agent_state(positions={}, at=snap)
     assert flatten_watch.check(after_close, engine=_engine())["critical"] is True
+
+
+def test_proposal_capital_never_exceeds_the_gross_budget(auto, monkeypatch) -> None:
+    """With a wider universe, symbol budget x N must still be clipped to the gross budget (no leverage)."""
+    raw = execution.settings.raw
+    monkeypatch.setitem(raw, "execution", {**raw["execution"], "limits": {"symbol_budget": 0.30, "gross_budget": 1.0}})
+    _agent_state()
+    engine = _engine()
+    assert execution._proposal_capital(engine, NOW) == pytest.approx(100_000 * 0.30 * 3 * execution.PROPOSAL_BUDGET_FILL)
+    monkeypatch.setitem(raw, "execution", {**raw["execution"], "limits": {"symbol_budget": 0.34, "gross_budget": 1.0}})
+    assert execution._proposal_capital(engine, NOW) == pytest.approx(100_000 * 1.0 * execution.PROPOSAL_BUDGET_FILL)  # 102% clipped
+    monkeypatch.setattr(execution, "settings", replace(execution.settings, universe=("SPY", "QQQ", "IWM", "TLT", "GLD")))
+    assert execution._proposal_capital(engine, NOW) == pytest.approx(100_000 * 1.0 * execution.PROPOSAL_BUDGET_FILL)
