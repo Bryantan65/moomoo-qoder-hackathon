@@ -1087,3 +1087,41 @@ Scope: the Qoder side of PR #5. No server change, no order, no schedule. Branch 
 7. **Credential note.** Creating a session still returns the vault's `DESK_BASIC_*` and `EXECUTION_AGENT_TOKEN` in
    cleartext in the session record (documented in `docs/execution-agent.md`). Nothing was printed to the transcript;
    rotate the agent token if a session record leaves the owner's trust boundary.
+
+## Session 26 — First unattended trading day: 3 shorts entered and flattened (2026-11-18 SGT)
+
+Scheduled fires after the owner's PC was off, `EXECUTION_DRY_RUN=0`, agent v6. Six runs, all `error: null` at the
+platform level. Credits are each session's `usage.total_credits`, not estimates.
+
+| Fire (UTC) | Session | Credits | Active | Outcome |
+| --- | --- | --- | --- | --- |
+| 19:33 | `sess_00vsqhjjsprls9fvmxct` | **1.10** | 37 s | agent-state `unreported`, cycle `409`, 0 orders |
+| 20:03 | `sess_00vst5vuo9x4w5ifqabb` | **47.45** | 127 s | cycle `ok`, 3 entry tickets claimed, placed, reported |
+| 20:33 | `sess_00vsvu85tto1skj5lhmn` | **23.34** | 62 s | cycle `none`, claim `[]`, 1 ticket still open |
+| 20:42 | `sess_00vswn4ozmzggpjv1tm4` | **39.80** | 100 s | cycle `ok`, 3 flatten tickets claimed and filled |
+| 20:47 | `sess_00vsx36qw87i8dnkakr2` | **36.57** | 70 s | nothing open, 0 orders |
+| 20:52 | `sess_00vsxj92uwg74ki3gh4f` | **13.61** | 38 s | nothing open, 0 orders |
+
+Total **161.87 credits** for six runs (mean 26.98; mean of the five substantive runs 32.15, range 13.61–47.45).
+
+1. **19:33 fire failed on `account.permissions`.** The agent refused to post agent-state because no read tool exposed
+   the broker's authorization string and the prompt forbids fabricating it, so cycle answered `409` (state 900 s old,
+   limit 180 s) and nothing was claimed. Cost 1.10 credits. Later runs posted fine, so the value is reachable from
+   `sim_trade_account_list`; the prompt should name that field explicitly.
+2. **20:03 fire traded Strategy A.** Claimed `A-enter_short-SPY-1794945600`, `-QQQ-`, `-IWM-` and placed three market
+   shorts on 5829922: SPY 12 @ 729.077 (order 3327616), QQQ 14 @ 651.648 (3327617), IWM 34 @ 268.56 (3327618), all
+   status 4 / filled (QQQ filled at 20:04:45 after the run reported it `submitted`). Notional ≈ US$27k, inside the 30%
+   gross cap. `data_freshness` passed as predicted for a :03 fire.
+3. **20:42 flatten window covered all three.** Claimed `eod-2026-11-17-{IWM,QQQ,SPY}-s0` and filled buy-to-cover:
+   IWM 34 @ 269.21 (3327708), QQQ 14 @ 654.56 (3327709), SPY 12 @ 730.995 (3327710). Realised: SPY −23.02, QQQ
+   −40.77, IWM −22.10, **≈ −85.89 gross** before fees. The 20:47 and 20:52 fires found nothing open, so the book
+   finished the session flat.
+4. **Kill switch was not engaged.** Cycle returned `ok` and issued tickets, which settles the open question left by
+   Session 24 — the 14:08 deny there was the kill switch, and it was released before the schedule ran.
+5. **`agent-state` `permissions` and one lingering ticket.** At 20:33 the open list held one ticket that `claim`
+   refused (`claimed: []`); it is the QQQ entry ticket, reported `submitted` and only filled at 20:04:45. The desk
+   generated the exit ticket from position state rather than from that entry ticket, so exposure was never untracked,
+   but the entry ticket stayed open for one cycle after its fill. Worth a look at report/status mapping.
+6. **Cost against budget.** 47.45 and 39.80 show the live-run cost is not flat: runs that post state plus claim and
+   report cost more than the 32.25 measured on 2026-11-18. At the approved 15 runs/day this projects to ≈480/day
+   against the ≈165/day approval; the cadence decision stays with the owner.
