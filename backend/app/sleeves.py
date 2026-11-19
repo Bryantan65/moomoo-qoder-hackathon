@@ -86,8 +86,20 @@ def configured(gross_budget: float = 1.0) -> tuple[list[Sleeve], list[str]]:
     return sleeves, []
 
 
-def overnight_symbols() -> set[str]:
-    """Symbols whose LONG positions are allowed to stay open overnight. Empty when the config is invalid."""
+def flatten_day(now: datetime | None) -> bool:
+    """True on owner-listed sessions (`overnight_flatten.dates`, NY dates) when overnight sleeves must end flat:
+    they exit at the decision bar, take no entries, and lose their close-flatten exemption."""
+    if now is None:
+        return False
+    dates = (settings.raw.get("overnight_flatten") or {}).get("dates") or []
+    return now.astimezone(market_calendar.NY).date().isoformat() in {str(d) for d in dates}
+
+
+def overnight_symbols(now: datetime | None = None) -> set[str]:
+    """Symbols whose LONG positions are allowed to stay open overnight. Empty when the config is invalid, or on a
+    flatten day when `now` is given."""
+    if flatten_day(now):
+        return set()
     sleeves, problems = configured()
     if problems:
         return set()

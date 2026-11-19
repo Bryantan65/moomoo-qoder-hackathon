@@ -1041,7 +1041,7 @@ class ExecutionEngine:
         attempt = f"s{window['slot']}" if window["slot"] is not None else "late"
         positions = self.broker.positions()
         open_symbols = {row["symbol"] for row in _open_tickets()}
-        overnight = sleeves.overnight_symbols()
+        overnight = sleeves.overnight_symbols(now)
         for symbol, row in sorted(positions.items()):
             qty = float(row.get("qty") or 0.0)
             if abs(qty) < 1e-9:
@@ -1805,6 +1805,7 @@ def daily_sleeve_proposals(engine: ExecutionEngine, now: datetime | None = None)
     sizing = overnight_sizing()
     if sizing["mode"] == "equal_split" and basis < sizing["size_down_equity"]:
         sizing = {**sizing, "mode": "slots", "sized_down": True}
+    pre_holiday = sleeves.flatten_day(now)
     proposals: list[dict] = []
     skipped: dict[str, str] = {}
     day = now.date().isoformat()
@@ -1833,6 +1834,9 @@ def daily_sleeve_proposals(engine: ExecutionEngine, now: datetime | None = None)
                 skipped[symbol] = "short position in a long-only sleeve; left to the close flatten"
                 continue
             decision = daily_strategies.ACTIONS[sleeve.kind](closes, position > 0)
+            if pre_holiday:
+                decision = ({"action": "exit_long", "reason": "pre-holiday flatten (owner rule)", "close": float(closes.iloc[-1])}
+                            if position > 0 else None)
             rows.append((symbol, float(closes.iloc[-1]), position, decision))
 
         for symbol, price, position, decision in rows:
@@ -1875,4 +1879,4 @@ def daily_sleeve_proposals(engine: ExecutionEngine, now: datetime | None = None)
             proposals.append(proposal(sleeve, symbol, "add_long", qty, price,
                                       f"top up to {sizing['max_position']:.0%} sizing target", ref))
     return {"status": "ok", "as_of": now.isoformat(), "proposals": proposals, "skipped": skipped,
-            "sizing": sizing}
+            "sizing": sizing, "flatten_day": pre_holiday}

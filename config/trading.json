@@ -126,6 +126,13 @@
     "size_down_equity": 98000,
     "note": "owner 2026-11-19 'increase current allocation to 15%': DIP/TREND equal-split of sleeve budget, max 15% of start-of-day equity per name, held names topped up below 75% of target; below $98k start-of-day equity revert to 1/N slots"
   },
+  "overnight_flatten": {
+    "dates": [
+      "2026-11-25",
+      "2026-11-27"
+    ],
+    "note": "owner 2026-11-19 'nah i agree with you': DIP/TREND exit everything at the decision bar and take no entries on these NY sessions (Nov 25 before the Thanksgiving holiday; Nov 27 final half-day as a backstop); the close flatten and its watchdog stop exempting them"
+  },
   "allocator": {
     "enabled": true,
     "cutoff_et": "09:25",
