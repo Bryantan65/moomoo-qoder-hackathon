@@ -1241,3 +1241,23 @@ Owner: "go" (memory layer using Qoder Memory Stores + Skills, folded into the De
 - Dashboard: new Advisor page (pending cards with evidence and approve/reject, history with revert, settings and
   overrides, lessons, memory stats, scout outcomes, brief).
 - Tests: `tests/test_advisor.py` (17). 309 passed.
+
+## Session 33 — Desk Advisor live in Qoder; agent notes go through the desk (2026-11-19 SGT)
+
+Owner: "Do all 3" (deploy PR #25, Caddy advisor paths, create the Advisor agent + schedule + one test run).
+
+- Deployed PR #25 (309 passed on the server), dashboard rebuilt, `trading-desk-memory-sync.timer` installed (08:50 and
+  16:20 ET). Caddy `@agent` gained /api/advisor/{context,journal,recommendations} (backup
+  Caddyfile.bak-20261119T031620Z, validated, graceful reload). Checked: agent login + intel token reads context (200),
+  without token 401, cannot decide (401), cannot read owner /api/memory/* (401); other site 200.
+- Qoder: Desk Advisor agent_00vxgbe3sgdfkyyiyp58 (skills desk-advisor-playbook + desk-memory-protocol, same moomoo
+  read-only deny list as research). Test session (27.0 credits, ~3 min): loaded both skills, read desk/brief.md and
+  lessons.md, called /api/advisor/context, posted 0 recommendations ("n=3 closed trades, low sample"), correct.
+- Finding: files an agent writes under the memory mount were not persisted to the store (checked after idle and after
+  archiving the session; Qoder docs do not define write-back). Fix: agents POST notes to `/api/advisor/notes`
+  (intel token, role research/skeptic/advisor, one per role per NY date, 6,000 chars); the desk stores them and
+  `memory_sync` pushes them to agent-notes as notes/<role>/<date>.md marked "opinion, not fact". The server stays the
+  only writer to both stores. Skills updated (new versions); Advisor v2 posts notes and uses NY dates.
+- Deployment dep_00vxgq0r597nkuuvusra: Advisor v2, cron 30 16 * 11 1-5 America/New_York (first run 2026-11-19 16:30
+  ET = 5:30am SGT Fri), desk-facts + agent-notes attached, intel vault, DESK_BASE_URL set.
+- Tests: 2 new (notes bounded/validated; notes never land in desk/). 311 passed.

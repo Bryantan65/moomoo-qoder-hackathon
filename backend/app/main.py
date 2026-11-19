@@ -978,10 +978,16 @@ def post_recommendation(payload: dict = Body(...)) -> JSONResponse:
     return JSONResponse(status_code=code, content=body)
 
 
+@app.post("/api/advisor/notes", dependencies=[Depends(require_intel_token)])
+def post_agent_note(payload: dict = Body(...)) -> JSONResponse:
+    code, body = advisor.add_note(payload)
+    return JSONResponse(status_code=code, content=body)
+
+
 @app.get("/api/advisor/recommendations")
 def get_recommendations() -> dict:
     return {"recommendations": advisor.recommendations(100), "lessons": advisor.lessons(active_only=False),
-            "overrides": advisor.overrides(), "settings": advisor.settings_view(settings.raw)}
+            "overrides": advisor.overrides(), "settings": advisor.settings_view(settings.raw), "notes": advisor.notes(14)}
 
 
 class AdvisorDecision(BaseModel):
