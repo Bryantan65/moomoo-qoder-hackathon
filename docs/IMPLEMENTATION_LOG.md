@@ -1180,3 +1180,21 @@ Owner: "But we don't have a few days..." then "Yes, 10% budget (Recommended)" an
 - Sleeves A 0.25 / DIP 0.33 / TREND 0.32 / SIP 0.10. Allocator enabled; its clamp now keeps A+DIP+TREND ≤ 1 − SIP.
 - Tests `tests/test_sip.py` (12): buy path and sizing, every missing confirmation blocks (down bar, low volume, late,
   short bias, low confidence, static symbol, no scout run), stop, flatten, allocator room. 281 passed.
+
+## Session 30 — DIP/TREND sized up to 15% per name with an automatic size-down (2026-11-19 SGT)
+
+Owner: "Ok fine, increase current allocation to 15% with our current strategy then".
+
+- Evidence (research DB, live DIP/TREND rules, 2 bp, test period 2022 → 2026-11-17, $100k): 1/N slots average 23%
+  invested, 6-day P&L positive 59% of windows (median +$73, 10th pct −$381, worst −$1,639), last 12 months Sharpe
+  1.99; equal split capped at 15%: 43% invested, 61% positive (median +$196, 10th pct −$886, worst −$4,690), last 12
+  months Sharpe 1.72. Last 3 months were negative for every variant (−$478 at 1/N, −$2,816 at 15%). Inverse-ETF
+  overlay when below SMA200 tested and rejected (2006+ Sharpe −0.13 to −0.34).
+- `overnight_sizing` in config: equal split of each sleeve's budget across the names it will hold after today's
+  decisions, max 15% of start-of-day equity per name; held names below 75% of target are topped up (`add_long`,
+  idempotency `<SLEEVE>-topup-<SYM>-<date>`); entries + top-ups are scaled so a sleeve never exceeds its budget;
+  exits are proposed before buys. Below $98k start-of-day equity the legacy 1/N slots apply (drawdown response).
+  Missing/invalid config or a cap above `symbol_budget` → legacy slots. Risk checks unchanged.
+- Tests (7 new in `tests/test_sleeves.py`): cap binds for a lone entry, budget split never exceeded, top-up to target
+  and not past it, no top-up near target, size-down below the floor, cap above symbol budget rejected, deployed config
+  valid. 288 passed.

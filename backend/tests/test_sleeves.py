@@ -284,3 +284,95 @@ def test_decision_bar_is_calendar_anchored_including_early_closes() -> None:
     assert market_calendar.session_for(early).rth_close.hour == 13
     assert sleeves.decision_bar_ts(early) == int(datetime(2026, 11, 27, 12, 30, tzinfo=NY).timestamp())
     assert sleeves.decision_bar_ts(datetime(2026, 11, 21, 15, 33, tzinfo=NY)) is None  # Saturday
+
+
+# ---------------------------------------------------------------- owner sizing (equal split, capped, size-down)
+def _sized(monkeypatch, cap=0.15, floor=98_000.0):
+    s = _settings(monkeypatch)
+    raw = dict(s.raw)
+    raw["overnight_sizing"] = {"max_position": cap, "size_down_equity": floor}
+    new = replace(s, raw=raw)
+    for module in (execution, sleeves, config, flatten_watch):
+        monkeypatch.setattr(module, "settings", new)
+
+
+def _hold(symbol: str, qty: float, price: float, at: datetime = DECISION_NOW) -> None:
+    with session() as conn:
+        conn.execute("INSERT INTO execution_positions(account_id, symbol, qty, avg_price, source, updated_at) VALUES (?,?,?,?,?,?)",
+                     (execution.settings.account_id, symbol, qty, price, "broker", at.isoformat()))
+
+
+def test_owner_sizing_caps_a_lone_entry_at_max_position(monkeypatch) -> None:
+    _sized(monkeypatch)
+    _agent_state(at=DECISION_NOW)
+    prior = _oversold_history()
+    price = prior[-1] * 0.99
+    _setup_symbol("SPY", prior, decision_close=price)
+    result = execution.daily_sleeve_proposals(_engine(), DECISION_NOW)
+    entry = {(p["symbol"], p["action"]): p for p in result["proposals"]}[("SPY", "enter_long")]
+    assert result["sizing"]["mode"] == "equal_split"
+    assert entry["qty"] == pytest.approx(np.floor(15_000 / price))   # cap binds: 15% of 100k < sleeve budget
+
+
+def test_owner_sizing_splits_the_sleeve_budget_and_never_exceeds_it(monkeypatch) -> None:
+    _sized(monkeypatch, cap=0.34)
+    _agent_state(at=DECISION_NOW)
+    prior = _oversold_history()
+    price = prior[-1] * 0.99
+    for symbol in DIP_SYMS:
+        _setup_symbol(symbol, prior, decision_close=price)
+    rows = [p for p in execution.daily_sleeve_proposals(_engine(), DECISION_NOW)["proposals"] if p["strategy"] == "DIP"]
+    budget = 100_000 * 0.35 * execution.PROPOSAL_BUDGET_FILL
+    assert len(rows) == 3
+    assert all(r["qty"] == pytest.approx(np.floor(budget / 3 / price)) for r in rows)
+    assert sum(r["qty"] * price for r in rows) <= budget + 1e-6
+
+
+def test_owner_sizing_tops_up_small_holdings_within_the_budget(monkeypatch) -> None:
+    _sized(monkeypatch)
+    prior = [100 * (1.001 ** i) for i in range(260)]              # steady uptrend: TREND keeps holding
+    _setup_symbol("TLT", prior, decision_close=prior[-1])
+    price = prior[-1]
+    _hold("TLT", 10, price)                                        # ~$1.3k, far under the 15% target
+    _agent_state(at=DECISION_NOW)
+    rows = {(p["symbol"], p["action"]): p for p in execution.daily_sleeve_proposals(_engine(), DECISION_NOW)["proposals"]}
+    add = rows[("TLT", "add_long")]
+    assert add["side"] == "buy" and add["idempotency"] == "TREND-topup-TLT-2026-11-17"
+    assert (10 + add["qty"]) * price <= 15_000 + 1e-6
+    assert (10 + add["qty"] + 1) * price > 15_000                  # filled to the target, not past it
+    assert ("TLT", "enter_long") not in rows
+
+
+def test_owner_sizing_leaves_a_holding_near_target_alone(monkeypatch) -> None:
+    _sized(monkeypatch)
+    prior = [100 * (1.001 ** i) for i in range(260)]
+    _setup_symbol("TLT", prior, decision_close=prior[-1])
+    _hold("TLT", np.floor(14_000 / prior[-1]), prior[-1])          # 93% of target: no fee-burning top-up
+    _agent_state(at=DECISION_NOW)
+    assert execution.daily_sleeve_proposals(_engine(), DECISION_NOW)["proposals"] == []
+
+
+def test_owner_sizing_sizes_down_below_the_equity_floor(monkeypatch) -> None:
+    _sized(monkeypatch, floor=100_001.0)                           # start-of-day equity 100k is below the floor
+    _agent_state(at=DECISION_NOW)
+    prior = _oversold_history()
+    price = prior[-1] * 0.99
+    _setup_symbol("SPY", prior, decision_close=price)
+    result = execution.daily_sleeve_proposals(_engine(), DECISION_NOW)
+    entry = {(p["symbol"], p["action"]): p for p in result["proposals"]}[("SPY", "enter_long")]
+    assert result["sizing"]["mode"] == "slots" and result["sizing"]["sized_down"] is True
+    slot = 100_000 * 0.35 * execution.PROPOSAL_BUDGET_FILL / len(DIP_SYMS)
+    assert entry["qty"] == pytest.approx(np.floor(slot / price))
+
+
+def test_owner_sizing_rejects_a_cap_above_the_symbol_budget(monkeypatch) -> None:
+    _sized(monkeypatch, cap=0.5)
+    assert execution.overnight_sizing()["mode"] == "slots"
+
+
+def test_deployed_overnight_sizing_is_valid(monkeypatch) -> None:
+    deployed = json.loads((config.ROOT / "config" / "trading.json").read_text())
+    new = replace(execution.settings, raw=deployed, universe=tuple(deployed["universe"]))
+    monkeypatch.setattr(execution, "settings", new)
+    sizing = execution.overnight_sizing()
+    assert sizing["mode"] == "equal_split" and sizing["max_position"] == 0.15

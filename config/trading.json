@@ -121,6 +121,11 @@
       "note": "owner 2026-11-18 'Yes, 10% budget': scout nominates, VPS price+volume confirms, long-only, stop at first-bar low, intraday"
     }
   },
+  "overnight_sizing": {
+    "max_position": 0.15,
+    "size_down_equity": 98000,
+    "note": "owner 2026-11-19 'increase current allocation to 15%': DIP/TREND equal-split of sleeve budget, max 15% of start-of-day equity per name, held names topped up below 75% of target; below $98k start-of-day equity revert to 1/N slots"
+  },
   "allocator": {
     "enabled": true,
     "cutoff_et": "09:25",
