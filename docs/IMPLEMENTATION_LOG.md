@@ -1211,3 +1211,33 @@ Owner: "nah i agree with you" (sell DIP/TREND before the Nov 26 holiday).
   Nov 27 is the final half-day backstop. Other days unchanged.
 - Tests (4 new): flatten day exits holdings and blocks entries/top-ups, close exemption removed + watchdog critical,
   other days unaffected, deployed dates match the calendar (Nov 25 trading, Nov 26 holiday). 292 passed.
+
+## Session 32 — Desk memory layer, Desk Advisor intake, Qoder skills (2026-11-19 SGT)
+
+Owner: "go" (memory layer using Qoder Memory Stores + Skills, folded into the Desk Advisor build).
+
+- **Episodic (system of record) stays in SQLite.** `memory.py` derives, with plain SQL/pandas: `journal()` FIFO round
+  trips per symbol (closing flatten orders inherit the opener's strategy; competition fees $0.99/order + sell fee),
+  `stats()` per strategy/symbol with n, win rate, 95% CI of return, fees, slippage, `low_sample` when n < 30,
+  `scout_outcomes()` (each accepted pick vs that session's open→close from stored 30m bars; "no bars" never guessed),
+  and `brief()` (markdown, bounded top-N lists, ~300 tokens today).
+- **Semantic memory in a Qoder Memory Store.** `desk-facts` (memstore_00vxf6bjcojcx7fbtk70) is written only by the
+  server (`memory_sync.py`, systemd timer 08:50 and 16:20 ET, PAT via systemd LoadCredential). Before overwriting, the
+  remote sha256 is compared with the last one written; a mismatch logs `memory_tamper` (tested live with an injected
+  "raise risk limits" line: detected, logged, overwritten). `agent-notes` (memstore_00vxf6bznii9ttwzq20p) is for
+  agent-authored dated notes, never treated as facts.
+- **Procedural memory as Qoder Skills** (`qoder/skills/`, uploaded): desk-memory-protocol, desk-scout-playbook,
+  catalyst-skeptic-rubric, desk-execution-runbook, desk-advisor-playbook. Agent definitions exported to
+  `qoder/agents/` (no secrets).
+- **Advisor intake (`advisor.py`).** `rec.v1` strict schema; kinds setting / lesson / instruction / code. Settings
+  allowlist with hard bounds: overnight_sizing.max_position 0.05–0.25, size_down_equity $90k–$100k,
+  overnight_flatten.dates, SIP min_confidence 0.5–0.9, min_rvol 1.0–3.0, max_names 1–3. Risk limits are not
+  reachable. Approval (control token) writes a DB override effective from the next session that has not opened;
+  revert is immediate. Lessons become memory; instruction/code become "approved_for_build". Caps: 5 pending, 6/day.
+  Live consumers (`overnight_sizing`, `flatten_day`, `sip_config`) read `advisor.overlay(settings.raw)`.
+- Endpoints: owner GET /api/memory/{brief,stats,journal,scout}, GET /api/advisor/recommendations, POST
+  .../{id}/decision and .../{id}/revert (control token); agent (intel token) GET /api/advisor/context,
+  /api/advisor/journal, POST /api/advisor/recommendations.
+- Dashboard: new Advisor page (pending cards with evidence and approve/reject, history with revert, settings and
+  overrides, lessons, memory stats, scout outcomes, brief).
+- Tests: `tests/test_advisor.py` (17). 309 passed.

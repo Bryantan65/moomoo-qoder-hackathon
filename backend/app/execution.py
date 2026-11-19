@@ -1770,7 +1770,9 @@ def overnight_sizing() -> dict:
                       names it will hold after today's decisions, capped here).
     size_down_equity: when start-of-day equity is below this, fall back to the legacy 1/N slots (drawdown response).
     """
-    raw = settings.raw.get("overnight_sizing") or {}
+    from . import advisor  # owner-approved overrides apply from their effective session
+
+    raw = advisor.overlay(settings.raw).get("overnight_sizing") or {}
     try:
         cap = float(raw.get("max_position"))
     except (TypeError, ValueError):

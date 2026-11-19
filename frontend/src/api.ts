@@ -25,13 +25,23 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     body = text;
   }
   if (!response.ok) {
-    const detail =
-      body && typeof body === "object" && "detail" in body
-        ? String((body as Record<string, unknown>).detail)
-        : `HTTP ${response.status}`;
-    throw new Error(detail);
+    throw new Error(errorDetail(body) ?? `HTTP ${response.status}`);
   }
   return body as T;
+}
+
+/** FastAPI `detail` (string or validation list), or the `error` / `errors` bodies some endpoints return. */
+function errorDetail(body: unknown): string | null {
+  if (!body || typeof body !== "object") return typeof body === "string" && body ? body : null;
+  const record = body as Record<string, unknown>;
+  const list = (value: unknown) =>
+    Array.isArray(value)
+      ? value.map((item) => (item && typeof item === "object" && "msg" in item ? String((item as Json).msg) : String(item))).join("; ")
+      : null;
+  if ("detail" in record) return list(record.detail) ?? String(record.detail);
+  if ("errors" in record) return list(record.errors) ?? String(record.errors);
+  if ("error" in record) return String(record.error);
+  return null;
 }
 
 export const api = {
@@ -87,7 +97,141 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ discover: true, page_size: 20, run_shadow: true }),
     }),
+  advisorRecommendations: () => request<AdvisorView>("/advisor/recommendations"),
+  advisorDecide: (id: number, action: "approve" | "reject", note: string) =>
+    request<AdvisorDecisionResult>(
+      `/advisor/recommendations/${id}/decision`,
+      withControl({ method: "POST", body: JSON.stringify({ action, note }) }),
+    ),
+  advisorRevert: (id: number) =>
+    request<{ status: string }>(`/advisor/recommendations/${id}/revert`, withControl({ method: "POST" })),
+  memoryBrief: () => request<{ markdown: string }>("/memory/brief"),
+  memoryStats: () => request<MemoryStats>("/memory/stats"),
+  memoryScout: () => request<{ picks: ScoutOutcome[] }>("/memory/scout"),
 };
+
+// ------------------------------------------------------------------ desk advisor + memory
+export type AdvisorKind = "setting" | "lesson" | "instruction" | "code";
+export type AdvisorStatus = "pending" | "approved" | "approved_for_build" | "rejected" | "reverted";
+
+export interface AdvisorEvidence {
+  metric: string;
+  value: string;
+  n?: number | null;
+  source: string;
+}
+
+export interface AdvisorPayload {
+  rationale: string;
+  evidence: AdvisorEvidence[];
+  risk: string;
+  expected_effect: string;
+  setting?: { path: string; value: unknown } | null;
+  lesson_text?: string | null;
+  target?: string | null;
+  proposal?: string | null;
+}
+
+export interface AdvisorRecommendation {
+  id: number;
+  run_id: string;
+  received_at: string;
+  kind: AdvisorKind;
+  title: string;
+  status: AdvisorStatus;
+  decided_at: string | null;
+  decision_note: string | null;
+  effective_from: string | null;
+  reverted_at: string | null;
+  payload: AdvisorPayload;
+}
+
+export interface AdvisorLesson {
+  id: number;
+  text: string;
+  recommendation_id: number | null;
+  approved_at: string;
+  active: number | boolean;
+}
+
+export interface AdvisorOverride {
+  id: number;
+  path: string;
+  value_json: string;
+  previous_json: string | null;
+  effective_from: string;
+  recommendation_id: number | null;
+  created_at: string;
+  active: number | boolean;
+}
+
+export interface AdvisorSetting {
+  path: string;
+  value: unknown;
+  allowed: string;
+}
+
+export interface AdvisorView {
+  recommendations: AdvisorRecommendation[];
+  lessons: AdvisorLesson[];
+  overrides: AdvisorOverride[];
+  settings: AdvisorSetting[];
+}
+
+export interface AdvisorDecisionResult {
+  status: AdvisorStatus;
+  effective_from?: string | null;
+}
+
+export interface MemoryRollup {
+  n: number;
+  wins?: number;
+  win_rate?: number;
+  net_pnl?: number;
+  avg_net_pnl?: number;
+  avg_return_pct?: number;
+  return_pct_95ci?: [number, number] | null;
+  fees?: number;
+  avg_slippage_bp?: number | null;
+  avg_holding_hours?: number;
+  low_sample?: boolean;
+}
+
+export interface MemoryOpenPosition {
+  strategy: string;
+  symbol: string;
+  direction: string;
+  qty: number;
+  entry_price: number;
+  entry_time: string;
+  entry_reason?: string;
+  entry_slippage_bp?: number | null;
+  last_price?: number | null;
+  unrealized_pnl?: number | null;
+}
+
+export interface MemoryStats {
+  since?: string | null;
+  min_sample?: number;
+  all: MemoryRollup;
+  by_strategy: Record<string, MemoryRollup>;
+  by_symbol: Record<string, MemoryRollup>;
+  open_positions: MemoryOpenPosition[];
+}
+
+export interface ScoutOutcome {
+  session_date: string;
+  run_id?: string;
+  ticker: string;
+  bias: string | null;
+  confidence: number | null;
+  judgement: string | null;
+  premarket_gap_pct: number | null;
+  open_to_close_pct: number | null;
+  first_bar_pct: number | null;
+  bars: number;
+  traded: boolean;
+}
 
 export interface Metrics {
   total_return?: number | null;

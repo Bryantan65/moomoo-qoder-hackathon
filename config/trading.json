@@ -133,6 +133,11 @@
     ],
     "note": "owner 2026-11-19 'nah i agree with you': DIP/TREND exit everything at the decision bar and take no entries on these NY sessions (Nov 25 before the Thanksgiving holiday; Nov 27 final half-day as a backstop); the close flatten and its watchdog stop exempting them"
   },
+  "qoder_memory": {
+    "desk_facts_store_id": "memstore_00vxf6bjcojcx7fbtk70",
+    "agent_notes_store_id": "memstore_00vxf6bznii9ttwzq20p",
+    "note": "owner 2026-11-19 'go': desk-facts is written only by the server (app.memory_sync, systemd timer); agent-notes is agent-authored and never treated as facts"
+  },
   "allocator": {
     "enabled": true,
     "cutoff_et": "09:25",

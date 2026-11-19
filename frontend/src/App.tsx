@@ -4,6 +4,7 @@ import OverviewPage from "./pages/Overview";
 import StrategiesPage from "./pages/Strategies";
 import IntelligencePage from "./pages/Intelligence";
 import AgentsPage from "./pages/Agents";
+import AdvisorPage from "./pages/Advisor";
 import RiskPage from "./pages/Risk";
 import ExecutionPage from "./pages/Execution";
 import JournalPage from "./pages/Journal";
@@ -13,9 +14,10 @@ const NAV = [
   { key: "strategies", index: "02", label: "Strategies" },
   { key: "intelligence", index: "03", label: "Market Intelligence" },
   { key: "agents", index: "04", label: "Agent Operations" },
-  { key: "risk", index: "05", label: "Risk Center" },
-  { key: "execution", index: "06", label: "Execution Desk" },
-  { key: "journal", index: "07", label: "Trade Journal" },
+  { key: "advisor", index: "05", label: "Advisor" },
+  { key: "risk", index: "06", label: "Risk Center" },
+  { key: "execution", index: "07", label: "Execution Desk" },
+  { key: "journal", index: "08", label: "Trade Journal" },
 ];
 
 function readRoute(): string {
@@ -89,7 +91,7 @@ function ControlTokenChip({ configured }: { configured: boolean }) {
         >
           <span className="small muted">
             {configured
-              ? "Operator token required for order gates, flatten, reconcile, heartbeat and the kill switch."
+              ? "Operator token required for order gates, flatten, reconcile, heartbeat, advisor decisions and the kill switch."
               : "The server has no CONTROL_TOKEN configured; operator endpoints answer 503 until it is set."}
           </span>
           <input
@@ -148,6 +150,8 @@ export default function App() {
         return <IntelligencePage />;
       case "agents":
         return <AgentsPage />;
+      case "advisor":
+        return <AdvisorPage />;
       case "risk":
         return <RiskPage />;
       case "execution":

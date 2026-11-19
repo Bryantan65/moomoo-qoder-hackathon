@@ -16,7 +16,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import accounts, ai_agents, backtests, broker_sync, cloud_schedule, enhanced_momentum, execution, market_calendar, market_data, market_intelligence, moomoo, news_hunter, risk, signal_runner, strategy_noise_band as strat, watchdog
+from . import accounts, advisor, ai_agents, backtests, broker_sync, cloud_schedule, enhanced_momentum, execution, market_calendar, market_data, market_intelligence, memory, moomoo, news_hunter, risk, signal_runner, strategy_noise_band as strat, watchdog
 from .config import settings
 from .db import init_db, session
 
@@ -922,6 +922,83 @@ def get_allocator_context() -> dict:
 @app.get("/api/allocator/weights")
 def get_allocator_weights() -> dict:
     return ai_agents.allocator_context()
+
+
+# ---------------------------------------------------------------- desk memory + advisor
+def _advisor_brief() -> str:
+    return memory.brief(settings.account_id, lessons=advisor.lessons(), recommendations=advisor.recommendations(10),
+                        settings_view=advisor.settings_view(settings.raw))
+
+
+@app.get("/api/memory/brief")
+def memory_brief() -> dict:
+    return {"markdown": _advisor_brief()}
+
+
+@app.get("/api/memory/stats")
+def memory_stats(since: str | None = None) -> dict:
+    return memory.stats(settings.account_id, since=since)
+
+
+@app.get("/api/memory/journal")
+def memory_journal() -> dict:
+    return memory.journal(settings.account_id)
+
+
+@app.get("/api/memory/scout")
+def memory_scout(days: int = 30) -> dict:
+    return {"picks": memory.scout_outcomes(max(1, min(days, 365)))}
+
+
+@app.get("/api/advisor/context", dependencies=[Depends(require_intel_token)])
+def advisor_context() -> dict:
+    """Everything the Desk Advisor reads in one call: brief, stats, adjustable settings, decisions so far."""
+    return {
+        "brief_markdown": _advisor_brief(),
+        "stats": memory.stats(settings.account_id),
+        "scout_outcomes": memory.scout_outcomes(30),
+        "settings": advisor.settings_view(settings.raw),
+        "recommendations": advisor.recommendations(20),
+        "lessons": advisor.lessons(),
+        "limits": {"max_pending": advisor.MAX_PENDING, "max_per_day": advisor.MAX_PER_DAY},
+    }
+
+
+@app.get("/api/advisor/journal", dependencies=[Depends(require_intel_token)])
+def advisor_journal(strategy: str | None = None, symbol: str | None = None, limit: int = 100) -> dict:
+    book = memory.journal(settings.account_id)
+    keep = lambda t: (not strategy or t["strategy"] == strategy) and (not symbol or t["symbol"] == symbol)  # noqa: E731
+    closed = [t for t in book["closed"] if keep(t)]
+    return {"closed": closed[-max(1, min(limit, 200)):], "open": [t for t in book["open"] if keep(t)]}
+
+
+@app.post("/api/advisor/recommendations", dependencies=[Depends(require_intel_token)])
+def post_recommendation(payload: dict = Body(...)) -> JSONResponse:
+    code, body = advisor.submit(payload, settings.raw)
+    return JSONResponse(status_code=code, content=body)
+
+
+@app.get("/api/advisor/recommendations")
+def get_recommendations() -> dict:
+    return {"recommendations": advisor.recommendations(100), "lessons": advisor.lessons(active_only=False),
+            "overrides": advisor.overrides(), "settings": advisor.settings_view(settings.raw)}
+
+
+class AdvisorDecision(BaseModel):
+    action: str = Field(pattern="^(approve|reject)$")
+    note: str = Field(default="", max_length=500)
+
+
+@app.post("/api/advisor/recommendations/{rec_id}/decision", dependencies=[Depends(require_control_token)])
+def decide_recommendation(rec_id: int, request: AdvisorDecision) -> JSONResponse:
+    code, body = advisor.decide(rec_id, request.action, request.note, settings.raw)
+    return JSONResponse(status_code=code, content=body)
+
+
+@app.post("/api/advisor/recommendations/{rec_id}/revert", dependencies=[Depends(require_control_token)])
+def revert_recommendation(rec_id: int) -> JSONResponse:
+    code, body = advisor.revert(rec_id)
+    return JSONResponse(status_code=code, content=body)
 
 
 @app.get("/api/execution/costs")
