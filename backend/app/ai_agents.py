@@ -152,6 +152,11 @@ def _ensure(conn) -> None:
         "flags TEXT, rejection_reasons TEXT)"
     )
     conn.execute(
+        "CREATE TABLE IF NOT EXISTS stocks_in_play_shadow_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT UNIQUE, "
+        "received_at TEXT, session_date TEXT, run_kind TEXT, payload_json TEXT, payload_sha256 TEXT, status TEXT, "
+        "flags TEXT, rejection_reasons TEXT)"
+    )
+    conn.execute(
         "CREATE TABLE IF NOT EXISTS allocator_decisions (id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT UNIQUE, "
         "received_at TEXT, session_date TEXT, proposed_json TEXT, clamped_json TEXT, applied INTEGER, reason TEXT, "
         "clamped_fields TEXT, explanation TEXT, inputs_json TEXT, payload_sha256 TEXT, status TEXT)"
@@ -199,33 +204,39 @@ def _after(published: str, start: datetime, end: datetime) -> bool:
     return start < moment <= end
 
 
-def _store_rejected_sip(conn, raw: dict, reasons: list[str], received: datetime) -> None:
+SIP_TABLES = {"live": "stocks_in_play_runs", "shadow": "stocks_in_play_shadow_runs"}
+
+
+def _store_rejected_sip(conn, raw: dict, reasons: list[str], received: datetime, table: str = "stocks_in_play_runs") -> None:
     run_id = raw.get("run_id") if isinstance(raw.get("run_id"), str) else None
     key = f"rejected:{_sha(raw)[:16]}:{received.isoformat()}" if not run_id else f"rejected:{run_id}:{received.isoformat()}"
     conn.execute(
-        "INSERT OR IGNORE INTO stocks_in_play_runs(run_id, received_at, session_date, run_kind, payload_json, "
+        f"INSERT OR IGNORE INTO {table}(run_id, received_at, session_date, run_kind, payload_json, "
         "payload_sha256, status, flags, rejection_reasons) VALUES (?,?,?,?,?,?,?,?,?)",
         (key, received.isoformat(), str(raw.get("session_date"))[:10], str(raw.get("run_kind"))[:20],
          json.dumps(raw, default=str)[:MAX_BYTES], _sha(raw), "rejected", "[]", json.dumps(reasons)),
     )
 
 
-def submit_stocks_in_play(raw: dict, now: datetime | None = None) -> tuple[int, dict]:
+def submit_stocks_in_play(raw: dict, now: datetime | None = None, arm: str = "live") -> tuple[int, dict]:
+    """arm "live" feeds SIP nominations; arm "shadow" (A/B control run without memory) is validated identically but
+    stored in its own table that nothing trades from."""
+    table = SIP_TABLES[arm]
     received = _now(now)
     with session() as conn:
         _ensure(conn)
         if len(json.dumps(raw, default=str)) > MAX_BYTES:
-            _store_rejected_sip(conn, {"run_id": raw.get("run_id")}, ["payload too large"], received)
+            _store_rejected_sip(conn, {"run_id": raw.get("run_id")}, ["payload too large"], received, table)
             return 413, {"status": "rejected", "reasons": ["payload too large"]}
         try:
             run = SipRun.model_validate(raw)
         except ValidationError as exc:
             reasons = _errors(exc)
-            _store_rejected_sip(conn, raw, reasons, received)
+            _store_rejected_sip(conn, raw, reasons, received, table)
             return 422, {"status": "rejected", "reasons": reasons}
         reasons: list[str] = []
         if not _trading_today(run.session_date, received):
-            _store_rejected_sip(conn, raw, ["session_date is not today's NYSE trading date"], received)
+            _store_rejected_sip(conn, raw, ["session_date is not today's NYSE trading date"], received, table)
             return 403, {"status": "rejected", "reasons": ["session_date is not today's NYSE trading date"]}
         generated = run.generated_at
         if generated.tzinfo is None:
@@ -238,10 +249,10 @@ def submit_stocks_in_play(raw: dict, now: datetime | None = None) -> tuple[int, 
         if not run.candidates and not run.no_candidates_reason:
             reasons.append("empty candidates needs no_candidates_reason")
         if reasons:
-            _store_rejected_sip(conn, raw, reasons, received)
+            _store_rejected_sip(conn, raw, reasons, received, table)
             return 422, {"status": "rejected", "reasons": reasons}
         digest = _sha(raw)
-        existing = conn.execute("SELECT payload_sha256 FROM stocks_in_play_runs WHERE run_id=?", (run.run_id,)).fetchone()
+        existing = conn.execute(f"SELECT payload_sha256 FROM {table} WHERE run_id=?", (run.run_id,)).fetchone()
         if existing:
             if existing["payload_sha256"] == digest:
                 return 200, {"status": "duplicate", "run_id": run.run_id}
@@ -257,12 +268,12 @@ def submit_stocks_in_play(raw: dict, now: datetime | None = None) -> tuple[int, 
                 cand["surprise"]["judgement"] = "unclear"
                 flags.append({"ticker": cand["ticker"], "flag": "surprise_timestamp_unsupported"})
         conn.execute(
-            "INSERT INTO stocks_in_play_runs(run_id, received_at, session_date, run_kind, payload_json, payload_sha256, "
+            f"INSERT INTO {table}(run_id, received_at, session_date, run_kind, payload_json, payload_sha256, "
             "status, flags, rejection_reasons) VALUES (?,?,?,?,?,?,?,?,?)",
             (run.run_id, received.isoformat(), run.session_date.isoformat(), run.run_kind, json.dumps(stored),
              digest, "accepted", json.dumps(flags), "[]"),
         )
-    return 201, {"status": "accepted", "run_id": run.run_id, "candidates": len(stored["candidates"]), "flags": flags}
+    return 201, {"status": "accepted", "arm": arm, "run_id": run.run_id, "candidates": len(stored["candidates"]), "flags": flags}
 
 
 def latest_stocks_in_play(now: datetime | None = None, limit: int = 5) -> dict:

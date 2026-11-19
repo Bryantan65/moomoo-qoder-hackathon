@@ -284,3 +284,53 @@ def _latest_account() -> dict | None:
     with session() as conn:
         row = conn.execute("SELECT ts, total_asset, cash FROM broker_accounts ORDER BY id DESC LIMIT 1").fetchone()
     return dict(row) if row else None
+
+
+def ab_comparison(limit_days: int = 30) -> dict:
+    """Same-day A/B of the research agent: live arm (with memory and skills) vs shadow arm (without), per session.
+    Each pick is scored against that session's stored 30m bars; 'no bars' is reported, never guessed. A 'hit' is a
+    long pick that closed above its open (or a short below); bias 'none' picks are not scored."""
+    from . import ai_agents
+
+    since = (datetime.now(NY).date() - timedelta(days=limit_days)).isoformat()
+    sessions: dict[str, dict] = defaultdict(lambda: {"live": None, "shadow": None})
+    with session() as conn:
+        ai_agents._ensure(conn)
+        for arm, table in ai_agents.SIP_TABLES.items():
+            for row in conn.execute(
+                f"SELECT session_date, run_id, payload_json FROM {table} WHERE status='accepted' AND session_date>=? "
+                "ORDER BY id", (since,)):
+                sessions[row["session_date"]][arm] = {"run_id": row["run_id"], "payload": json.loads(row["payload_json"])}
+    out, totals = [], {arm: {"scored": 0, "hits": 0, "picks": 0} for arm in ("live", "shadow")}
+    for day in sorted(sessions):
+        entry = {"session_date": day}
+        for arm in ("live", "shadow"):
+            run = sessions[day][arm]
+            if run is None:
+                entry[arm] = None
+                continue
+            picks = []
+            for cand in run["payload"].get("candidates", []):
+                move = _session_move(cand["ticker"], day)
+                bias, oc = cand.get("direction_bias"), move["open_to_close_pct"]
+                hit = None if bias == "none" or oc is None else (oc > 0 if bias == "long" else oc < 0)
+                picks.append({"ticker": cand["ticker"], "bias": bias, "confidence": cand.get("confidence"),
+                              "judgement": (cand.get("surprise") or {}).get("judgement"), "open_to_close_pct": oc, "hit": hit})
+                totals[arm]["picks"] += 1
+                if hit is not None:
+                    totals[arm]["scored"] += 1
+                    totals[arm]["hits"] += int(hit)
+            entry[arm] = {"run_id": run["run_id"], "picks": picks,
+                          "buyable": [p["ticker"] for p in picks if p["bias"] == "long" and (p["confidence"] or 0) >= 0.6]}
+        if entry["live"] and entry["shadow"]:
+            live_t = {p["ticker"] for p in entry["live"]["picks"]}
+            shadow_t = {p["ticker"] for p in entry["shadow"]["picks"]}
+            entry["overlap"] = sorted(live_t & shadow_t)
+            entry["only_live"] = sorted(live_t - shadow_t)
+            entry["only_shadow"] = sorted(shadow_t - live_t)
+        out.append(entry)
+    for t in totals.values():
+        t["hit_rate"] = round(t["hits"] / t["scored"], 3) if t["scored"] else None
+        t["low_sample"] = t["scored"] < MIN_SAMPLE
+    return {"sessions": out, "totals": totals,
+            "note": "live = with desk memory + skills; shadow = same agent without memory, never traded"}
