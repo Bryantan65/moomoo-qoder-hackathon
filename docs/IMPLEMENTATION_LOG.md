@@ -1261,3 +1261,16 @@ Owner: "Do all 3" (deploy PR #25, Caddy advisor paths, create the Advisor agent 
 - Deployment dep_00vxgq0r597nkuuvusra: Advisor v2, cron 30 16 * 11 1-5 America/New_York (first run 2026-11-19 16:30
   ET = 5:30am SGT Fri), desk-facts + agent-notes attached, intel vault, DESK_BASE_URL set.
 - Tests: 2 new (notes bounded/validated; notes never land in desk/). 311 passed.
+
+## Session 34 — Research A/B: live arm with memory vs shadow arm without (2026-11-19 SGT)
+
+Owner: "backtest before and after memory", then "Yes, A/B from Friday". An LLM news agent cannot be honestly
+backtested (its tools return today's news), so the comparison is a same-day paired A/B from 2026-11-20.
+
+- Shadow arm: `POST /api/intelligence/stocks-in-play/shadow` with its own `X-Shadow-Token` (`INTEL_SHADOW_TOKEN`), same
+  sip.v1 validation, stored in `stocks_in_play_shadow_runs`, which nothing trades from. The live endpoint rejects the
+  shadow token and the shadow endpoint rejects the intel token (tests). Separate Qoder vault `research-shadow`
+  (vault_00vxh510um4u98w293ay): agent login, shadow token, moomoo OAuth; no intel token.
+- `memory.ab_comparison()` / `GET /api/memory/ab` (owner): per session live vs shadow picks, overlap, buyable picks,
+  open→close hit for long/short picks from stored bars; totals with low-sample flag.
+- Tonight (2026-11-19) the live arm runs unchanged as the baseline. Tests: 2 new; 313 passed.

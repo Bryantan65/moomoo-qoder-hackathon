@@ -903,6 +903,27 @@ def post_stocks_in_play(payload: dict = Body(...)) -> JSONResponse:
     return JSONResponse(status_code=code, content=body)
 
 
+def require_shadow_token(x_shadow_token: str | None = Header(default=None)) -> None:
+    """A/B control arm (research run without memory). Its own token: it can post only to the shadow table, and the
+    live scout endpoint never accepts it. 503 when unset."""
+    expected = os.environ.get("INTEL_SHADOW_TOKEN", "")
+    if not expected:
+        raise HTTPException(status_code=503, detail="Shadow intake is disabled: set INTEL_SHADOW_TOKEN on the server")
+    if not x_shadow_token or not secrets.compare_digest(x_shadow_token, expected):
+        raise HTTPException(status_code=401, detail="Invalid or missing shadow token")
+
+
+@app.post("/api/intelligence/stocks-in-play/shadow", dependencies=[Depends(require_shadow_token)])
+def post_stocks_in_play_shadow(payload: dict = Body(...)) -> JSONResponse:
+    code, body = ai_agents.submit_stocks_in_play(payload, arm="shadow")
+    return JSONResponse(status_code=code, content=body)
+
+
+@app.get("/api/memory/ab")
+def memory_ab(days: int = 30) -> dict:
+    return memory.ab_comparison(max(1, min(days, 90)))
+
+
 @app.get("/api/intelligence/stocks-in-play")
 def get_stocks_in_play() -> dict:
     return ai_agents.latest_stocks_in_play()

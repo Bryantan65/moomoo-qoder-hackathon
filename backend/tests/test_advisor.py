@@ -227,3 +227,56 @@ def test_note_files_never_land_in_the_facts_folder():
     advisor.add_note({"role": "research", "session_date": "2026-11-19", "content": "Watched NVDA fade after the open."}, BEFORE_OPEN)
     files = memory_sync.note_files(BEFORE_OPEN)
     assert list(files) == ["notes/research/2026-11-19.md"] and "opinion, not fact" in files["notes/research/2026-11-19.md"]
+
+
+# ---------------------------------------------------------------- research A/B shadow arm
+def _sip(run_id: str, ticker: str, now: datetime) -> dict:
+    stamp = now.isoformat()
+    return {"schema_version": "sip.v1", "run_id": run_id, "agent_id": "market-research-agent", "run_kind": "preopen",
+            "session_date": now.date().isoformat(), "generated_at": stamp,
+            "sources_status": [{"skill": "news_search", "status": "ok"}],
+            "candidates": [{"rank": 1, "ticker": ticker,
+                            "catalyst": {"type": "earnings", "summary": "Beat and raise.", "first_reported_at": stamp},
+                            "sources": [{"url": "https://example.com/a", "title": "Beat", "published_at": stamp,
+                                         "timestamp_precision": "minute", "skill": "news_search"}],
+                            "surprise": {"judgement": "partially_priced", "rationale": "Partly expected."},
+                            "direction_bias": "long", "confidence": 0.7, "premarket_gap_pct": 2.0,
+                            "relative_volume": {"status": "unavailable", "method": "premarket_vs_20d_same_time", "value": None, "as_of": None},
+                            "data_timestamps": {"quote_as_of": None, "news_latest_at": None}}]}
+
+
+def test_shadow_arm_is_separate_from_live_nominations(monkeypatch):
+    from app import ai_agents
+
+    with session() as conn:
+        ai_agents._ensure(conn)
+        conn.execute("DELETE FROM stocks_in_play_shadow_runs")
+    now = datetime(2026, 11, 20, 9, 15, tzinfo=NY)
+    code, body = ai_agents.submit_stocks_in_play(_sip("sip_20261120_preopen_shadow01", "AAPL", now), now, arm="shadow")
+    assert code == 201 and body["arm"] == "shadow"
+    assert ai_agents.sip_nominations(now) == [] or all(p["ticker"] != "AAPL" for p in ai_agents.sip_nominations(now))
+    ai_agents.submit_stocks_in_play(_sip("sip_20261120_preopen_live01", "MSFT", now), now)
+    with session() as conn:
+        conn.execute("INSERT INTO bars(symbol, timeframe, ts, open, high, low, close, volume, turnover, source, ingested_at) "
+                     "VALUES ('MSFT','30m',?,100,101,99,100.5,1,0,'t','x'), ('MSFT','30m',?,100.5,103,100,102,1,0,'t','x')",
+                     (int(now.replace(hour=10, minute=0).timestamp()), int(now.replace(hour=16, minute=0).timestamp())))
+    ab = memory.ab_comparison(30)
+    day = ab["sessions"][-1]
+    assert day["only_live"] == ["MSFT"] and day["only_shadow"] == ["AAPL"]
+    assert day["live"]["picks"][0]["hit"] is True and day["shadow"]["picks"][0]["open_to_close_pct"] is None
+    with session() as conn:
+        conn.execute("DELETE FROM stocks_in_play_shadow_runs")
+
+
+def test_shadow_token_cannot_post_live_and_intel_token_cannot_post_shadow(monkeypatch):
+    client = TestClient(app)
+    monkeypatch.setenv("INTEL_AGENT_TOKEN", "i" * 40)
+    monkeypatch.setenv("INTEL_SHADOW_TOKEN", "s" * 40)
+    live = client.post("/api/intelligence/stocks-in-play", json={}, headers={"X-Intel-Token": "s" * 40})
+    assert live.status_code == 401
+    shadow = client.post("/api/intelligence/stocks-in-play/shadow", json={}, headers={"X-Intel-Token": "i" * 40})
+    assert shadow.status_code == 401
+    ok = client.post("/api/intelligence/stocks-in-play/shadow", json={}, headers={"X-Shadow-Token": "s" * 40})
+    assert ok.status_code == 422                                     # reached validation with the right token
+    monkeypatch.delenv("INTEL_SHADOW_TOKEN")
+    assert client.post("/api/intelligence/stocks-in-play/shadow", json={}, headers={"X-Shadow-Token": "s" * 40}).status_code == 503
