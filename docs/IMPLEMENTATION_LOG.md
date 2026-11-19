@@ -1198,3 +1198,16 @@ Owner: "Ok fine, increase current allocation to 15% with our current strategy th
 - Tests (7 new in `tests/test_sleeves.py`): cap binds for a lone entry, budget split never exceeded, top-up to target
   and not past it, no top-up near target, size-down below the floor, cap above symbol budget rejected, deployed config
   valid. 288 passed.
+
+## Session 31 — Pre-Thanksgiving flatten of the overnight sleeves (2026-11-19 SGT)
+
+Owner: "nah i agree with you" (sell DIP/TREND before the Nov 26 holiday).
+
+- Evidence (research DB, 2006-2025, DIP/TREND at 15% sizing held Wed close → Fri close of Thanksgiving week): SPY
+  +0.04% on average, up 10/20 years; strategy mean −$36, worst −$1,412 (2021, Omicron news over the holiday).
+- `overnight_flatten.dates` in config (`2026-11-25`, `2026-11-27`): on those NY sessions the DIP/TREND decision bar
+  exits every holding (reason "pre-holiday flatten") and proposes no entries or top-ups; `sleeves.overnight_symbols(now)`
+  returns nothing, so the close flatten sells anything left and the flatten watchdog escalates if it stays open.
+  Nov 27 is the final half-day backstop. Other days unchanged.
+- Tests (4 new): flatten day exits holdings and blocks entries/top-ups, close exemption removed + watchdog critical,
+  other days unaffected, deployed dates match the calendar (Nov 25 trading, Nov 26 holiday). 292 passed.

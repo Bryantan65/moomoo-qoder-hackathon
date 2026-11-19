@@ -376,3 +376,63 @@ def test_deployed_overnight_sizing_is_valid(monkeypatch) -> None:
     monkeypatch.setattr(execution, "settings", new)
     sizing = execution.overnight_sizing()
     assert sizing["mode"] == "equal_split" and sizing["max_position"] == 0.15
+
+
+# ---------------------------------------------------------------- owner pre-holiday flatten
+def _flatten_on(monkeypatch, dates=("2026-11-17",), sized=True):
+    if sized:
+        _sized(monkeypatch)
+    s = execution.settings if sized else _settings(monkeypatch)
+    raw = dict(s.raw)
+    raw["overnight_flatten"] = {"dates": list(dates)}
+    new = replace(s, raw=raw)
+    for module in (execution, sleeves, config, flatten_watch):
+        monkeypatch.setattr(module, "settings", new)
+
+
+def test_flatten_day_exits_every_holding_and_takes_no_new_risk(monkeypatch) -> None:
+    _flatten_on(monkeypatch)
+    prior = _oversold_history()
+    price = prior[-1] * 0.99
+    for symbol in ("SPY", "IWM"):
+        _setup_symbol(symbol, prior, decision_close=price)        # both oversold: DIP would hold SPY and buy IWM
+    trend = [100 * (1.001 ** i) for i in range(260)]
+    _setup_symbol("TLT", trend, decision_close=trend[-1])         # TREND would hold and top up
+    _hold("SPY", 5, price)
+    _hold("TLT", 5, trend[-1])
+    _agent_state(at=DECISION_NOW)
+    result = execution.daily_sleeve_proposals(_engine(), DECISION_NOW)
+    rows = {(p["symbol"], p["action"]): p for p in result["proposals"]}
+    assert result["flatten_day"] is True
+    assert set(rows) == {("SPY", "exit_long"), ("TLT", "exit_long")}
+    assert rows[("SPY", "exit_long")]["qty"] == 5 and rows[("SPY", "exit_long")]["reason"].startswith("pre-holiday")
+
+
+def test_flatten_day_removes_the_close_exemption_and_the_watch_escalates(monkeypatch) -> None:
+    _flatten_on(monkeypatch)
+    for symbol in ("SPY", "TLT"):
+        _bar30(symbol, FLATTEN_NOW.replace(minute=30), 100.0)
+    _agent_state(positions={"SPY": {"qty": 30, "avg_price": 100.0}, "TLT": {"qty": 20, "avg_price": 100.0}}, at=FLATTEN_NOW)
+    by_symbol = {r["symbol"]: r for r in _engine().flatten_eod(now=FLATTEN_NOW)["results"]}
+    assert "close_qty" in by_symbol["SPY"] and "close_qty" in by_symbol["TLT"]
+
+    late = datetime(2026, 11, 17, 15, 55, tzinfo=NY)
+    _agent_state(positions={"SPY": {"qty": 30, "avg_price": 100.0}}, at=late)
+    result = flatten_watch.check(now=late, engine=_engine())
+    assert result["critical"] is True and result["held_overnight"] == []
+
+
+def test_other_days_are_unaffected_by_the_flatten_list(monkeypatch) -> None:
+    _flatten_on(monkeypatch, dates=("2026-11-25",))
+    assert sleeves.flatten_day(DECISION_NOW) is False
+    assert "SPY" in sleeves.overnight_symbols(DECISION_NOW)
+
+
+def test_deployed_flatten_dates_are_the_pre_thanksgiving_and_final_sessions(monkeypatch) -> None:
+    deployed = json.loads((config.ROOT / "config" / "trading.json").read_text())
+    monkeypatch.setattr(sleeves, "settings", replace(sleeves.settings, raw=deployed))
+    assert sleeves.flatten_day(datetime(2026, 11, 25, 15, 33, tzinfo=NY))
+    assert sleeves.flatten_day(datetime(2026, 11, 27, 12, 33, tzinfo=NY))
+    assert not sleeves.flatten_day(datetime(2026, 11, 24, 15, 33, tzinfo=NY))
+    assert market_calendar.session_for(datetime(2026, 11, 25, 15, 33, tzinfo=NY)).trading_day
+    assert not market_calendar.session_for(datetime(2026, 11, 26, 12, 0, tzinfo=NY)).trading_day

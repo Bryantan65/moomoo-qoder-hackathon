@@ -43,7 +43,7 @@ def check(now: datetime | None = None, engine: execution.ExecutionEngine | None 
     if window["active"] and fresh:
         created = engine.flatten_eod(now=now)
     every = {s: row for s, row in engine.broker.positions().items() if abs(float(row.get("qty") or 0.0)) > 1e-9}
-    overnight = sleeves.overnight_symbols()
+    overnight = sleeves.overnight_symbols(now)
     # Long positions of an overnight sleeve are meant to stay open; everything else must be flat by the close.
     held = {s: row for s, row in every.items() if s in overnight and float(row.get("qty") or 0.0) > 0}
     positions = {s: row for s, row in every.items() if s not in held}
