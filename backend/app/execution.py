@@ -1562,11 +1562,14 @@ def run_cycle(now: datetime | None = None, engine: ExecutionEngine | None = None
         proposals = engine.proposals(capital=_proposal_capital(engine, now), now=now)
         daily = daily_sleeve_proposals(engine, now)
         sip = sip_proposals(engine, now)
+        owner = owner_proposals(engine, now)
         mode = "proposals"
         detail = {key: proposals.get(key) for key in ("status", "reason")}
         detail["sleeves"] = {"status": daily.get("status"), "count": len(daily.get("proposals", []))}
         detail["sip"] = {"status": sip.get("status"), "count": len(sip.get("proposals", [])), "notes": sip.get("notes", {})}
-        for proposal in proposals.get("proposals", []) + daily.get("proposals", []) + sip.get("proposals", []):
+        detail["owner"] = {"status": owner.get("status"), "count": len(owner.get("proposals", [])), "notes": owner.get("notes", {})}
+        for proposal in (proposals.get("proposals", []) + daily.get("proposals", []) + sip.get("proposals", [])
+                         + owner.get("proposals", [])):
             intent = Intent(
                 strategy=proposal["strategy"],
                 symbol=proposal["symbol"],
@@ -1784,6 +1787,86 @@ def overnight_sizing() -> dict:
     except (TypeError, ValueError):
         floor = 0.0
     return {"mode": "equal_split", "max_position": cap, "size_down_equity": floor}
+
+
+def owner_proposals(engine: ExecutionEngine, now: datetime | None = None) -> dict:
+    """Owner discretionary picks (owner decision 2026-11-19, ANT IPO): one entry per pick, limit order capped at
+    max_price for at most `notional` dollars, only from a completed 30m bar of today; exit when a completed 30m bar
+    closes below stop_close_below. Held overnight inside the pick's window; the close flatten sells it on a flatten
+    day or after `until`. Every ticket goes through the same deterministic checks as the strategies."""
+    now = _ny_today(now)
+    picks = sleeves.owner_picks(now)
+    if not picks:
+        return {"status": "none", "proposals": []}
+    calendar = market_calendar.session_for(now)
+    if calendar.phase != "open" or now >= calendar.entry_cutoff:
+        return {"status": "closed", "proposals": []}
+    ledger = _ledger_positions(engine.account_id)
+    open_symbols = {row["symbol"] for row in _open_tickets()}
+    day = now.date().isoformat()
+    proposals: list[dict] = []
+    notes: dict[str, str] = {}
+    for symbol, pick in sorted(picks.items()):
+        held = float(ledger.get(symbol, {}).get("qty") or 0.0)
+        if symbol in open_symbols:
+            notes[symbol] = "ticket in flight"
+            continue
+        ts, close = latest_quote(symbol, now)
+        if ts is None or close is None:
+            notes[symbol] = "no completed 30m bar yet (not trading or not fetched)"
+            continue
+        age = int(now.timestamp()) - ts
+        if age > TIMEFRAME_LIMIT_SECONDS["30m"]:
+            notes[symbol] = f"latest bar is {age}s old"
+            continue
+        if held > 0:
+            if close < pick["stop_close_below"]:
+                proposals.append({
+                    "strategy": sleeves.OWNER_KEY, "symbol": symbol, "action": "exit_long", "side": "sell",
+                    "qty": float(math.floor(held + 1e-9)), "price": round(close, 4), "order_type": "market",
+                    "limit_price": None, "idempotency": f"{sleeves.OWNER_KEY}-stop-{symbol}-{day}",
+                    "reason": f"30m close {close:.2f} < owner stop {pick['stop_close_below']:.2f}",
+                    "reference": {"stop": pick["stop_close_below"], "close": close},
+                })
+            continue
+        if flatten_day_or_after(pick, now):
+            notes[symbol] = "no entries on a flatten day"
+            continue
+        if _owner_entered(symbol):
+            notes[symbol] = "already entered once (one shot; no re-entry after an exit)"
+            continue
+        if close > pick["max_price"]:
+            notes[symbol] = f"last close {close:.2f} above max price {pick['max_price']:.2f}; not chasing"
+            continue
+        if close < pick["stop_close_below"]:
+            notes[symbol] = f"last close {close:.2f} already below the stop {pick['stop_close_below']:.2f}"
+            continue
+        # 0.5% above the last completed close: room to fill, inside the 1% stale-price check (never relaxed).
+        limit = round(min(pick["max_price"], close * 1.005), 2)
+        qty = float(math.floor(pick["notional"] / limit))
+        if qty <= 0:
+            notes[symbol] = "size rounds to zero"
+            continue
+        proposals.append({
+            "strategy": sleeves.OWNER_KEY, "symbol": symbol, "action": "enter_long", "side": "buy", "qty": qty,
+            "price": round(close, 4), "order_type": "limit", "limit_price": limit,
+            "idempotency": f"{sleeves.OWNER_KEY}-enter-{symbol}-{ts}",
+            "reason": f"owner pick: limit {limit:.2f} (cap {pick['max_price']:.2f}), stop on close < {pick['stop_close_below']:.2f}",
+            "reference": {"bar_ts": ts, "close": close, **pick},
+        })
+    return {"status": "ok", "as_of": now.isoformat(), "proposals": proposals, "notes": notes}
+
+
+def flatten_day_or_after(pick: dict, now: datetime) -> bool:
+    return sleeves.flatten_day(now) or now.date().isoformat() >= pick["until"]
+
+
+def _owner_entered(symbol: str) -> bool:
+    with session() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM paper_orders WHERE strategy=? AND symbol=? AND side='buy' AND COALESCE(filled_qty,0) > 0 LIMIT 1",
+            (sleeves.OWNER_KEY, symbol)).fetchone()
+    return row is not None
 
 
 def daily_sleeve_proposals(engine: ExecutionEngine, now: datetime | None = None) -> dict:

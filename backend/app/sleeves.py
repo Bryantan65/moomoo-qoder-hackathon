@@ -97,14 +97,41 @@ def flatten_day(now: datetime | None) -> bool:
     return now.astimezone(market_calendar.NY).date().isoformat() in {str(d) for d in dates}
 
 
+OWNER_KEY = "OWNER"
+
+
+def owner_picks(now: datetime | None = None) -> dict[str, dict]:
+    """Owner discretionary picks (`owner_picks` in config): {symbol: {notional, max_price, stop_close_below, from,
+    until}}. Invalid entries are dropped (fail closed). With `now`, only picks whose [from, until] covers today."""
+    raw = settings.raw.get("owner_picks") or {}
+    out: dict[str, dict] = {}
+    today = now.astimezone(market_calendar.NY).date().isoformat() if now else None
+    for symbol, spec in raw.items():
+        if not isinstance(spec, dict) or not str(symbol).isupper():
+            continue
+        try:
+            pick = {"notional": float(spec["notional"]), "max_price": float(spec["max_price"]),
+                    "stop_close_below": float(spec["stop_close_below"]), "from": str(spec["from"]), "until": str(spec["until"])}
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not (0 < pick["notional"] <= 20_000 and 0 < pick["stop_close_below"] < pick["max_price"]):
+            continue
+        if today and not (pick["from"] <= today <= pick["until"]):
+            continue
+        out[str(symbol)] = pick
+    return out
+
+
 def overnight_symbols(now: datetime | None = None) -> set[str]:
     """Symbols whose LONG positions are allowed to stay open overnight. Empty when the config is invalid, or on a
-    flatten day when `now` is given."""
+    flatten day when `now` is given. Owner picks are held overnight inside their date window (with `now`)."""
     if flatten_day(now):
         return set()
     sleeves, problems = configured()
     if problems:
-        return set()
+        return set(owner_picks(now)) if now else set()
+    if now is not None:
+        return {symbol for sleeve in sleeves if sleeve.overnight for symbol in sleeve.symbols} | set(owner_picks(now))
     return {symbol for sleeve in sleeves if sleeve.overnight for symbol in sleeve.symbols}
 
 
@@ -130,7 +157,7 @@ def decision_bar_ts(now: datetime) -> int | None:
 def static_symbols() -> set[str]:
     """Symbols owned by a fixed-universe sleeve (A, DIP, TREND). A scout pick never trades one of these."""
     sleeves, problems = configured()
-    return {symbol for sleeve in sleeves for symbol in sleeve.symbols}
+    return {symbol for sleeve in sleeves for symbol in sleeve.symbols} | set(owner_picks())
 
 
 def sip_config() -> dict | None:
