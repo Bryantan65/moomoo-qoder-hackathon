@@ -17,7 +17,7 @@ desk.15-235-140-46.sslip.io {
 	}
 
 	# Agent endpoints: owner or the restricted qoder-agent login. FastAPI also requires X-Agent-Token (execution) or X-Intel-Token (scout/allocator).
-	@agent path /api/execution/agent-state /api/execution/cycle /api/execution/report /api/execution/tickets /api/execution/tickets/claim /api/intelligence/stocks-in-play /api/allocator/weights /api/allocator/context
+	@agent path /api/execution/agent-state /api/execution/health /api/execution/cycle /api/execution/report /api/execution/tickets /api/execution/tickets/claim /api/intelligence/stocks-in-play /api/allocator/weights /api/allocator/context
 	handle @agent {
 		basicauth {
 			desk $2a$14$REPLACE_WITH_HASH_FROM_caddy_hash-password

@@ -1760,8 +1760,37 @@ def sip_proposals(engine: ExecutionEngine, now: datetime | None = None) -> dict:
     return {"status": "ok", "as_of": now.isoformat(), "nominations": nominations, "proposals": proposals, "notes": notes}
 
 
+TOPUP_THRESHOLD = 0.75  # a held name is topped up only when worth less than 75% of its target (saves fees)
+
+
+def overnight_sizing() -> dict:
+    """Owner sizing for DIP/TREND (`overnight_sizing` in config). Absent or invalid -> legacy 1/N slots.
+
+    max_position:     cap per name as a fraction of start-of-day equity (equal split of the sleeve budget across the
+                      names it will hold after today's decisions, capped here).
+    size_down_equity: when start-of-day equity is below this, fall back to the legacy 1/N slots (drawdown response).
+    """
+    raw = settings.raw.get("overnight_sizing") or {}
+    try:
+        cap = float(raw.get("max_position"))
+    except (TypeError, ValueError):
+        return {"mode": "slots"}
+    if not 0.0 < cap <= execution_limits()["symbol_budget"]:
+        return {"mode": "slots", "problem": f"max_position {cap} outside (0, symbol_budget]"}
+    try:
+        floor = float(raw.get("size_down_equity") or 0.0)
+    except (TypeError, ValueError):
+        floor = 0.0
+    return {"mode": "equal_split", "max_position": cap, "size_down_equity": floor}
+
+
 def daily_sleeve_proposals(engine: ExecutionEngine, now: datetime | None = None) -> dict:
-    """Overnight sleeves (DIP, TREND): one decision per session at the decision bar, long-only, sized per slot."""
+    """Overnight sleeves (DIP, TREND): one decision per session at the decision bar, long-only.
+
+    Sizing: legacy 1/N slots, or (owner `overnight_sizing`) an equal split of the sleeve budget across the names held
+    after today's decisions, capped at max_position, with under-sized holdings topped up and never more than the
+    sleeve budget in total. Below size_down_equity the legacy slots apply again.
+    """
     now = _ny_today(now)
     active, problems = sleeves.configured(execution_limits()["gross_budget"])
     if problems:
@@ -1773,13 +1802,27 @@ def daily_sleeve_proposals(engine: ExecutionEngine, now: datetime | None = None)
     basis = _start_equity(engine, now)
     gross = execution_limits()["gross_budget"]
     ledger = _ledger_positions(engine.account_id)
+    sizing = overnight_sizing()
+    if sizing["mode"] == "equal_split" and basis < sizing["size_down_equity"]:
+        sizing = {**sizing, "mode": "slots", "sized_down": True}
     proposals: list[dict] = []
     skipped: dict[str, str] = {}
     day = now.date().isoformat()
+
+    def proposal(sleeve, symbol, kind, qty, price, reason, reference):
+        side = "sell" if kind == "exit_long" else "buy"
+        tag = {"enter_long": "enter", "exit_long": "exit", "add_long": "topup"}[kind]
+        return {
+            "strategy": sleeve.key, "symbol": symbol, "action": kind, "side": side, "qty": qty,
+            "price": round(price, 4), "order_type": "market", "limit_price": None,
+            "idempotency": f"{sleeve.key}-{tag}-{symbol}-{day}", "reason": reason, "reference": reference,
+        }
+
     for sleeve in active:
         if not sleeve.overnight:
             continue
-        slot = basis * gross * sleeve.weight * PROPOSAL_BUDGET_FILL / max(len(sleeve.symbols), 1)
+        budget = basis * gross * sleeve.weight * PROPOSAL_BUDGET_FILL
+        rows = []  # (symbol, price, position, decision)
         for symbol in sleeve.symbols:
             closes = daily_closes(symbol, now)
             if closes is None:
@@ -1790,27 +1833,46 @@ def daily_sleeve_proposals(engine: ExecutionEngine, now: datetime | None = None)
                 skipped[symbol] = "short position in a long-only sleeve; left to the close flatten"
                 continue
             decision = daily_strategies.ACTIONS[sleeve.kind](closes, position > 0)
-            if decision is None:
-                continue
-            price = float(closes.iloc[-1])
-            entry = decision["action"] == "enter_long"
-            qty = float(math.floor(slot / price)) if entry else float(math.floor(position + 1e-9))
+            rows.append((symbol, float(closes.iloc[-1]), position, decision))
+
+        for symbol, price, position, decision in rows:
+            if decision and decision["action"] == "exit_long":
+                qty = float(math.floor(position + 1e-9))
+                if qty > 0:
+                    ref = {k: v for k, v in decision.items() if k not in {"action", "reason"}}
+                    proposals.append(proposal(sleeve, symbol, "exit_long", qty, price, decision["reason"], ref))
+        keep = [(s, p, q) for s, p, q, d in rows if q > 0 and not (d and d["action"] == "exit_long")]
+        enter = [(s, p, d) for s, p, q, d in rows if q <= 0 and d and d["action"] == "enter_long"]
+
+        if sizing["mode"] != "equal_split":
+            slot = budget / max(len(sleeve.symbols), 1)
+            wants = [(s, p, d, slot) for s, p, d in enter]
+            topups: list[tuple] = []
+        else:
+            held_after = len(keep) + len(enter)
+            target = min(basis * sizing["max_position"], budget / max(held_after, 1))
+            topups = [(s, p, q, target - q * p) for s, p, q in keep if q * p < TOPUP_THRESHOLD * target]
+            wants = [(s, p, d, target) for s, p, d in enter]
+            # Never exceed the sleeve budget: scale new money down if holdings + adds would overshoot.
+            room = max(budget - sum(q * p for _, p, q in keep), 0.0)
+            asked = sum(w for *_, w in topups) + sum(w for *_, w in wants)
+            scale = min(1.0, room / asked) if asked > 0 else 1.0
+            topups = [(s, p, q, w * scale) for s, p, q, w in topups]
+            wants = [(s, p, d, w * scale) for s, p, d, w in wants]
+
+        for symbol, price, decision, dollars in wants:
+            qty = float(math.floor(dollars / price))
             if qty <= 0:
                 skipped[symbol] = "size rounds to zero"
                 continue
-            proposals.append(
-                {
-                    "strategy": sleeve.key,
-                    "symbol": symbol,
-                    "action": decision["action"],
-                    "side": "buy" if entry else "sell",
-                    "qty": qty,
-                    "price": round(price, 4),
-                    "order_type": "market",
-                    "limit_price": None,
-                    "idempotency": f"{sleeve.key}-{'enter' if entry else 'exit'}-{symbol}-{day}",
-                    "reason": decision["reason"],
-                    "reference": {k: v for k, v in decision.items() if k not in {"action", "reason"}},
-                }
-            )
-    return {"status": "ok", "as_of": now.isoformat(), "proposals": proposals, "skipped": skipped}
+            ref = {k: v for k, v in decision.items() if k not in {"action", "reason"}}
+            proposals.append(proposal(sleeve, symbol, "enter_long", qty, price, decision["reason"], ref))
+        for symbol, price, position, dollars in topups:
+            qty = float(math.floor(dollars / price))
+            if qty <= 0:
+                continue
+            ref = {"close": price, "held_qty": position, "target_value": round(position * price + dollars, 2)}
+            proposals.append(proposal(sleeve, symbol, "add_long", qty, price,
+                                      f"top up to {sizing['max_position']:.0%} sizing target", ref))
+    return {"status": "ok", "as_of": now.isoformat(), "proposals": proposals, "skipped": skipped,
+            "sizing": sizing}
