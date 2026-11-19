@@ -1811,9 +1811,9 @@ def owner_proposals(engine: ExecutionEngine, now: datetime | None = None) -> dic
         if symbol in open_symbols:
             notes[symbol] = "ticket in flight"
             continue
-        ts, close = latest_quote(symbol, now)
+        ts, close = _latest_traded_bar(symbol, now)
         if ts is None or close is None:
-            notes[symbol] = "no completed 30m bar yet (not trading or not fetched)"
+            notes[symbol] = "no completed 30m bar with volume yet (not trading or not fetched)"
             continue
         age = int(now.timestamp()) - ts
         if age > TIMEFRAME_LIMIT_SECONDS["30m"]:
@@ -1859,6 +1859,19 @@ def owner_proposals(engine: ExecutionEngine, now: datetime | None = None) -> dic
 
 def flatten_day_or_after(pick: dict, now: datetime) -> bool:
     return sleeves.flatten_day(now) or now.date().isoformat() >= pick["until"]
+
+
+def _latest_traded_bar(symbol: str, now: datetime | None = None) -> tuple[int | None, float | None]:
+    """Latest completed 30m bar that actually traded. Before an IPO opens (or during a halt) moomoo emits
+    zero-volume placeholder bars at the reference price; acting on one priced the ANT entry at the $83 offer price
+    before the stock had traded (2026-11-19, ticket 18, rejected by the broker)."""
+    bars = completed_bars(symbol, now)
+    if not bars.empty and "volume" in bars:
+        bars = bars[bars["volume"].fillna(0) > 0]
+    if bars.empty:
+        return None, None
+    last = bars.iloc[-1]
+    return int(last["ts"]), float(last["close"])
 
 
 def _owner_entered(symbol: str) -> bool:

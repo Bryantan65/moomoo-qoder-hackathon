@@ -53,7 +53,20 @@ def test_no_entry_before_the_stock_has_a_completed_bar(monkeypatch):
     _owner(monkeypatch)
     _agent_state(at=DAY)
     result = execution.owner_proposals(_engine(), DAY)
-    assert result["proposals"] == [] and "no completed 30m bar" in result["notes"]["ANT"]
+    assert result["proposals"] == [] and "no completed 30m bar with volume" in result["notes"]["ANT"]
+
+
+def test_zero_volume_placeholder_bars_never_price_an_entry(monkeypatch):
+    """Pre-open IPO: moomoo emits $83 bars with no volume. No ticket until a bar actually trades."""
+    _owner(monkeypatch)
+    _bar30("ANT", DAY.replace(hour=14, minute=0), 83.0)
+    with session() as conn:
+        conn.execute("UPDATE bars SET volume=0 WHERE symbol='ANT'")
+    _agent_state(at=DAY)
+    result = execution.owner_proposals(_engine(), DAY)
+    assert result["proposals"] == [] and "with volume" in result["notes"]["ANT"]
+    _bar30("ANT", DAY.replace(hour=14, minute=0), 97.0)          # first real traded bar replaces the placeholder
+    assert _rows()[("ANT", "enter_long")]["limit_price"] == pytest.approx(97.485, abs=0.006)
 
 
 def test_stop_exits_on_a_close_below_83_and_never_reenters(monkeypatch):
