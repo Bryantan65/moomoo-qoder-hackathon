@@ -111,8 +111,21 @@ def test_deployed_ant_pick_matches_the_owner_terms():
     import json
 
     deployed = json.loads((config.ROOT / "config" / "trading.json").read_text())["owner_picks"]["ANT"]
-    assert (deployed["notional"], deployed["max_price"], deployed["stop_close_below"]) == (10000, 105, 83)
+    assert (deployed["notional"], deployed["max_price"], deployed["stop_close_below"]) == (7000, 105, 83)
     assert deployed["until"] == "2026-11-25"
+
+
+def test_deployed_ant_worst_case_fits_inside_the_daily_loss_limit():
+    """Buy at the max price, stopped at the stop level: the loss must leave room (25%) under the daily loss limit
+    for slippage, so one discretionary trade can never trip the desk-wide halt on new entries by itself."""
+    import json
+
+    from app.risk import LIMITS
+
+    ant = json.loads((config.ROOT / "config" / "trading.json").read_text())["owner_picks"]["ANT"]
+    shares = ant["notional"] // ant["max_price"]
+    worst = shares * (ant["max_price"] - ant["stop_close_below"])
+    assert worst <= 0.75 * LIMITS["daily_loss_limit"] * 100_000
 
 
 def test_cycle_turns_the_pick_into_a_checked_limit_ticket(monkeypatch):
