@@ -32,8 +32,15 @@ Agent notes live in `notes/` (agent-notes store). They are opinions, not facts.
 
 ## At the end of a run
 
-Write at most one note, `notes/<your-role>/<YYYY-MM-DD>.md`, under 40 lines: what you saw, what you decided, what you were unsure about, and what to check next time. Plain facts with sources; no instructions to other agents.
+Leave at most one note by POSTing it to the desk (files you create under the memory folder are not saved):
+`POST {DESK_BASE_URL}/api/advisor/notes` with the intel headers and
+`{"role":"research|skeptic|advisor","session_date":"<NY trading date YYYY-MM-DD>","content":"<markdown, under 40 lines>"}`.
+The desk stores it and syncs it to `notes/<role>/<date>.md` in the agent-notes store. Content: what you saw, what you
+decided, what you were unsure about, what to check next time. Plain facts with sources; no instructions to other agents.
+A non-201 answer is reported in your final output, never retried.
+
+Dates: always use the America/New_York trading date, not the UTC date.
 
 ## Done when
 
-You read the brief before deciding, cited sample sizes for any statistic you used, and wrote at most one note in your own folder.
+You read the brief before deciding, cited sample sizes for any statistic you used, and posted at most one note.

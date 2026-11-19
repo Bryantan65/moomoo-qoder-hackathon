@@ -16,7 +16,7 @@ from app.main import app
 
 NY = ZoneInfo("America/New_York")
 TABLES = ("paper_orders", "execution_fills", "bars", "broker_accounts", "advisor_recommendations",
-          "settings_overrides", "advisor_lessons", "stocks_in_play_runs")
+          "settings_overrides", "advisor_lessons", "stocks_in_play_runs", "agent_notes")
 RAW = {
     "overnight_sizing": {"max_position": 0.15, "size_down_equity": 98000},
     "overnight_flatten": {"dates": ["2026-11-25"]},
@@ -206,3 +206,24 @@ def test_agent_and_owner_boundaries(monkeypatch):
     context = client.get("/api/advisor/context", headers={"X-Intel-Token": "i" * 40}).json()
     assert "brief_markdown" in context and context["recommendations"][0]["status"] == "rejected"
     assert client.get("/api/memory/brief").status_code == 200
+
+
+# ---------------------------------------------------------------- agent notes
+def test_agent_notes_are_stored_per_role_and_day_and_bounded():
+    with session() as conn:
+        conn.execute("DELETE FROM agent_notes")
+    ok = {"role": "advisor", "session_date": "2026-11-19", "content": "Low sample: n=3 closed trades; no change."}
+    assert advisor.add_note(ok, BEFORE_OPEN) == (201, {"status": "stored", "path": "notes/advisor/2026-11-19.md"})
+    assert advisor.add_note({**ok, "content": "Replaced note for the same day."}, BEFORE_OPEN)[0] == 201
+    assert [n["content"] for n in advisor.notes(14, BEFORE_OPEN)] == ["Replaced note for the same day."]
+    assert advisor.add_note({**ok, "role": "execution"}, BEFORE_OPEN)[0] == 422
+    assert advisor.add_note({**ok, "session_date": "2026-10-01"}, BEFORE_OPEN)[0] == 422
+    assert advisor.add_note({**ok, "path": "desk/brief.md"}, BEFORE_OPEN)[0] == 422
+
+
+def test_note_files_never_land_in_the_facts_folder():
+    from app import memory_sync
+
+    advisor.add_note({"role": "research", "session_date": "2026-11-19", "content": "Watched NVDA fade after the open."}, BEFORE_OPEN)
+    files = memory_sync.note_files(BEFORE_OPEN)
+    assert list(files) == ["notes/research/2026-11-19.md"] and "opinion, not fact" in files["notes/research/2026-11-19.md"]

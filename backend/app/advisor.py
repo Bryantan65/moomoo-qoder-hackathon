@@ -94,6 +94,10 @@ def _ensure(conn) -> None:
         "created_at TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1)"
     )
     conn.execute(
+        "CREATE TABLE IF NOT EXISTS agent_notes (id INTEGER PRIMARY KEY AUTOINCREMENT, role TEXT NOT NULL, "
+        "session_date TEXT NOT NULL, content TEXT NOT NULL, received_at TEXT NOT NULL, UNIQUE(role, session_date))"
+    )
+    conn.execute(
         "CREATE TABLE IF NOT EXISTS advisor_lessons (id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL, "
         "evidence_json TEXT, recommendation_id INTEGER, approved_at TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1)"
     )
@@ -286,3 +290,40 @@ def overrides() -> list[dict]:
     with session() as conn:
         _ensure(conn)
         return [dict(r) for r in conn.execute("SELECT * FROM settings_overrides ORDER BY id DESC")]
+
+
+# ------------------------------------------------------------------ agent notes (episodic, agent-authored)
+NOTE_ROLES = ("research", "skeptic", "advisor")
+
+
+class AgentNote(Strict):
+    role: Literal["research", "skeptic", "advisor"]
+    session_date: date
+    content: str = Field(min_length=10, max_length=6000)
+
+
+def add_note(payload: dict, now: datetime | None = None) -> tuple[int, dict]:
+    """One note per role per session date (a later post replaces it). Stored as opinion, never as a fact."""
+    now = _now(now)
+    try:
+        note = AgentNote.model_validate(payload)
+    except ValidationError as exc:
+        return 422, {"status": "rejected", "errors": [".".join(str(p) for p in e["loc"]) + ": " + e["msg"] for e in exc.errors()]}
+    if abs((note.session_date - now.date()).days) > 3:
+        return 422, {"status": "rejected", "errors": ["session_date: must be within 3 days of today (NY)"]}
+    with session() as conn:
+        _ensure(conn)
+        conn.execute(
+            "INSERT INTO agent_notes(role, session_date, content, received_at) VALUES (?,?,?,?) "
+            "ON CONFLICT(role, session_date) DO UPDATE SET content=excluded.content, received_at=excluded.received_at",
+            (note.role, note.session_date.isoformat(), note.content, now.isoformat()))
+    return 201, {"status": "stored", "path": f"notes/{note.role}/{note.session_date.isoformat()}.md"}
+
+
+def notes(days: int = 14, now: datetime | None = None) -> list[dict]:
+    since = (_now(now).date() - timedelta(days=days)).isoformat()
+    with session() as conn:
+        _ensure(conn)
+        return [dict(r) for r in conn.execute(
+            "SELECT role, session_date, content, received_at FROM agent_notes WHERE session_date>=? ORDER BY session_date, role",
+            (since,))]

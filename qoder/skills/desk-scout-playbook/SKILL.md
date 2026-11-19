@@ -21,7 +21,7 @@ Role: researcher and advisor. The desk server decides and executes; `risk.py` is
 4. POST `/api/intelligence/stocks-in-play`; report both status codes and bodies. No retries inside a run.
 
 ## Memory
-Before step 3, read `desk/brief.md` and the scout section of `desk/scout_outcomes.json` (see `desk-memory-protocol`). If recent picks of a catalyst type kept fading, be more cautious about that type, and say so in the rationale with the sample size. After step 4, write one note to `notes/research/<date>.md`.
+Before step 3, read `desk/brief.md` and the scout section of `desk/scout_outcomes.json` (see `desk-memory-protocol`). If recent picks of a catalyst type kept fading, be more cautious about that type, and say so in the rationale with the sample size. After step 4, post one note (role research) via `POST /api/advisor/notes`.
 
 ## Payloads
 Strict schemas (unknown fields → 422): `sip.v1` (run_id `sip_YYYYMMDD_preopen_<id>`, candidates with catalyst, sources, surprise, direction_bias, confidence, premarket_gap_pct, relative_volume, data_timestamps) and `alloc.v1` (run_id `alloc_YYYYMMDD_<id>`, inputs.vix, calendar_events, sleeve_pnl with only status/as_of/A/DIP/TREND, proposed_weights, explanation, confidence). Field-level definitions: `docs/ai-agents.md` in the desk repository.

@@ -32,7 +32,7 @@ Role: supervisor and advisor. You propose; the owner decides in the dashboard; t
 Responses: 201 queued, 409 duplicate, 422 invalid (read the error), 429 too many pending. Do not retry inside the run.
 
 ## Finish
-Write one note to `notes/advisor/<date>.md` and end with one JSON object: health findings, recommendations posted (status codes), what you deliberately did not recommend and why, credits used or unknown.
+Post one note (role advisor) via `POST /api/advisor/notes` and end with one JSON object: health findings, recommendations posted (status codes), what you deliberately did not recommend and why, credits used or unknown.
 
 ## Done when
 Every recommendation cites desk numbers with n, respects the allowed ranges, and the final report explains both what you proposed and what you held back.

@@ -102,12 +102,26 @@ def _existing(store: str, token: str) -> dict[str, str]:
     return found
 
 
+def note_files(now: datetime | None = None) -> dict[str, str]:
+    """Agent-authored notes (stored by the desk via POST /api/advisor/notes), last 14 days, one file per role/day."""
+    return {f"notes/{n['role']}/{n['session_date']}.md":
+            f"<!-- agent-authored note ({n['role']}, received {n['received_at']}); opinion, not fact -->\n{n['content']}\n"
+            for n in advisor.notes(14, now)}
+
+
 def sync(now: datetime | None = None) -> dict:
-    store = (settings.raw.get("qoder_memory") or {}).get("desk_facts_store_id")
+    cfg = settings.raw.get("qoder_memory") or {}
+    store = cfg.get("desk_facts_store_id")
     if not store:
         return {"status": "disabled", "reason": "qoder_memory.desk_facts_store_id not configured"}
     token = _token()
-    files = build_files(now)
+    result = _push(store, build_files(now), token)
+    if cfg.get("agent_notes_store_id"):
+        result.update(_push(cfg["agent_notes_store_id"], note_files(now), token))
+    return {"status": "ok", "files": result, "at": datetime.now(timezone.utc).isoformat()}
+
+
+def _push(store: str, files: dict[str, str], token: str) -> dict[str, str]:
     existing = _existing(store, token)
     result: dict[str, str] = {}
     for path, content in files.items():
@@ -129,7 +143,7 @@ def sync(now: datetime | None = None) -> dict:
             _call("POST", f"/memory_stores/{store}/memories", token, {"path": path, "content": content})
             result[path] = "created"
         _set_state(key, sha)
-    return {"status": "ok", "files": result, "at": datetime.now(timezone.utc).isoformat()}
+    return result
 
 
 def main() -> int:
