@@ -91,7 +91,9 @@ def flatten_day(now: datetime | None) -> bool:
     they exit at the decision bar, take no entries, and lose their close-flatten exemption."""
     if now is None:
         return False
-    dates = (settings.raw.get("overnight_flatten") or {}).get("dates") or []
+    from . import advisor
+
+    dates = (advisor.overlay(settings.raw, now).get("overnight_flatten") or {}).get("dates") or []
     return now.astimezone(market_calendar.NY).date().isoformat() in {str(d) for d in dates}
 
 
@@ -138,7 +140,9 @@ def sip_config() -> dict | None:
         return None
     for sleeve in sleeves:
         if sleeve.kind == "sip":
-            spec = (settings.raw.get("sleeves") or {}).get(sleeve.key) or {}
+            from . import advisor
+
+            spec = (advisor.overlay(settings.raw).get("sleeves") or {}).get(sleeve.key) or {}
             return {
                 "key": sleeve.key,
                 "weight": sleeve.weight,

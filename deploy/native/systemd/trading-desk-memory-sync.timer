@@ -1,0 +1,12 @@
+[Unit]
+Description=Desk memory sync on weekdays: 08:50 ET (before the research run) and 16:20 ET (after the close, before the Desk Advisor)
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 08:50:00 America/New_York
+OnCalendar=Mon..Fri *-*-* 16:20:00 America/New_York
+AccuracySec=30s
+Persistent=false
+Unit=trading-desk-memory-sync.service
+
+[Install]
+WantedBy=timers.target

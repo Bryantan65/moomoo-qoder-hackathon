@@ -1,0 +1,26 @@
+[Unit]
+Description=Push the desk's computed memory (brief, stats, scout outcomes, approved lessons) to the Qoder desk-facts Memory Store
+After=trading-desk-api.service
+OnFailure=trading-desk-alert@%N.service
+
+[Service]
+Type=oneshot
+User=trading-desk
+Group=trading-desk
+EnvironmentFile=/etc/trading-desk/desk.env
+Environment=HOME=/var/lib/trading-desk
+Environment=PYTHONUNBUFFERED=1
+# The Qoder token stays root-owned; systemd hands this unit a private copy (never in the environment or logs).
+LoadCredential=qoder-pat:/etc/trading-desk/qoder-pat
+WorkingDirectory=/opt/trading-desk/app/backend
+ExecStart=/opt/trading-desk/venv/bin/python -m app.memory_sync
+TimeoutStartSec=3min
+Nice=10
+ReadWritePaths=/var/lib/trading-desk
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+SyslogIdentifier=trading-desk-memory-sync
