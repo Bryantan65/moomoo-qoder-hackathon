@@ -1274,3 +1274,20 @@ backtested (its tools return today's news), so the comparison is a same-day pair
 - `memory.ab_comparison()` / `GET /api/memory/ab` (owner): per session live vs shadow picks, overlap, buyable picks,
   open→close hit for long/short picks from stored bars; totals with low-sample flag.
 - Tonight (2026-11-19) the live arm runs unchanged as the baseline. Tests: 2 new; 313 passed.
+
+## Session 35 — Owner discretionary pick: ANT (Anthropic IPO) (2026-11-19 SGT)
+
+Owner: "10000, max 105", stop "Below $83 IPO price", then "go". Research shown first (IPO priced $83, ~$81B, thin
+float; derivatives traders pricing +20-25% day 1; SpaceX June 2026 comparison; big-IPO history). Disclosed that the
+assistant is made by Anthropic and gave no buy/sell view.
+
+- `owner_picks` config + `sleeves.owner_picks(now)` (fail closed: notional ≤ $20k, stop < cap, date window).
+  `execution.owner_proposals`: one-shot entry from a completed 30m bar of today, limit = min($105, close × 1.005)
+  (inside the 1% stale-price check, which is not relaxed), qty = floor($10,000 / limit); no chasing above the cap; no
+  entry if already below the stop or on a flatten day; stop = market sell when a completed 30m bar closes below $83.
+  Strategy key OWNER; every ticket goes through the normal deterministic checks.
+- Held overnight inside 2026-11-19..2026-11-25 (`overnight_symbols(now)` includes it); Nov 25 is a flatten day, so
+  the close flatten sells it and the watchdog escalates if it stays open. ANT is in `static_symbols()`, so the scout
+  cannot double-trade it. The signal runner refreshes ANT 30m bars every run.
+- Tests `tests/test_owner_pick.py` (9), incl. a full cycle producing an `approved_pending_dispatch` limit ticket.
+  322 passed.

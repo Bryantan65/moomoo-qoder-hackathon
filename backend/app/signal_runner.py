@@ -227,6 +227,21 @@ def _refresh_sip_bars(now: datetime) -> dict:
     return result
 
 
+def _refresh_owner_bars(now: datetime) -> dict:
+    """30m bars for active owner picks every run (entry cap and stop need fresh completed bars)."""
+    from . import sleeves
+
+    symbols = sorted(sleeves.owner_picks(now))
+    result: dict = {"symbols": symbols, "rows": {}, "errors": {}}
+    for symbol in symbols:
+        try:
+            result["rows"][symbol] = market_data.import_intraday(symbol, "30m", max_pages=1)
+        except Exception as exc:  # noqa: BLE001 - reported, never hidden (e.g. not listed yet)
+            result["errors"][symbol] = str(exc)[:200]
+    result["status"] = "none" if not symbols else ("partial" if result["errors"] else "ok")
+    return result
+
+
 def _default_symbols() -> list[str]:
     """Strategy A snapshots: its live symbols plus the original three ETFs (dashboard continuity)."""
     from . import strategy_noise_band as strat
@@ -282,6 +297,7 @@ def run_once(now: datetime | None = None, symbols: list[str] | None = None, refr
         )
         sleeve_refresh = _refresh_sleeve_bars(now) if refresh else {"status": "skipped"}
         sip_refresh = _refresh_sip_bars(now) if refresh else {"status": "skipped"}
+        owner_refresh = _refresh_owner_bars(now) if refresh else {"status": "skipped"}
         snapshots = [_snapshot(symbol, now) for symbol in symbols]
         ready = [snap for snap in snapshots if snap.get("status") == "ready"]
         fresh = [snap for snap in ready if snap.get("fresh")]
@@ -342,6 +358,7 @@ def run_once(now: datetime | None = None, symbols: list[str] | None = None, refr
             "refresh": refresh_result,
             "sleeve_refresh": sleeve_refresh,
             "sip_refresh": sip_refresh,
+            "owner_refresh": owner_refresh,
             "symbols": snapshots,
             "session": calendar.to_dict(),
             "execution": "disabled; no order was evaluated or sent",
