@@ -630,3 +630,24 @@ def test_after_hours_flatten_uses_limit_orders_and_never_flips() -> None:
         assert order["order_type"] == "limit"
         assert order["side"] == side
         assert order["limit_price"] == pytest.approx(100.0)
+
+
+def test_buy_to_cover_is_not_blocked_by_low_cash() -> None:
+    """2026-11-19: the overnight sleeves used the cash, then the QQQ short's flatten (a buy) failed the cash check
+    four times and the short stayed open overnight. Covering returns borrowed shares; it needs no free cash."""
+    _seed_bar("QQQ", NOW, 645.7)
+    _seed_ledger("QQQ", -39, 649.84)
+    broker, engine = _engine(MockBroker(cash=19_257.0, positions={"QQQ": -39}))
+    cover = engine.submit(Intent(strategy="execution", symbol="QQQ", side="buy", qty=39, price=645.7,
+                                 idempotency="cover-QQQ"), now=NOW)
+    assert _rules(cover)["buying_power"]["passed"] is True
+    assert "buy-to-cover exempt" in _rules(cover)["buying_power"]["detail"]
+
+
+def test_a_buy_that_flips_a_short_to_a_long_still_needs_cash() -> None:
+    _seed_bar("QQQ", NOW, 645.7)
+    _seed_ledger("QQQ", -39, 649.84)
+    broker, engine = _engine(MockBroker(cash=19_257.0, positions={"QQQ": -39}))
+    flip = engine.submit(Intent(strategy="A", symbol="QQQ", side="buy", qty=70, price=645.7, idempotency="flip-QQQ"), now=NOW)
+    assert _rules(flip)["buying_power"]["passed"] is False
+    assert flip["status"] == "blocked" and broker.orders == []

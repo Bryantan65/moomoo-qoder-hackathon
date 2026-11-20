@@ -626,3 +626,39 @@ def test_execution_costs_compare_fills_with_the_decision_price(auto) -> None:
     assert by_key == {"cost-buy": pytest.approx(5.0), "cost-sell": pytest.approx(10.0)}  # both paid vs the decision price
     assert costs["n"] == 2 and costs["mean_bp"] == pytest.approx(7.5)
     assert costs["by_strategy"]["A"]["n"] == 2
+
+
+def test_a_short_left_over_from_yesterday_is_closed_at_the_first_cycle(auto) -> None:
+    """A position that should have been flat at the last close (2026-11-19: a blocked QQQ cover) gets a capped
+    market exit at the next session's first cycle, through the normal checks."""
+    _bar("QQQ", 645.7)
+    _agent_state(positions={"QQQ": {"qty": -39, "avg_price": 649.84}})
+    proposals = execution.carryover_exits(_engine(), NOW)["proposals"]
+    assert [(p["symbol"], p["side"], p["qty"], p["order_type"]) for p in proposals] == [("QQQ", "buy", 39, "market")]
+    result = execution.run_cycle(now=NOW, engine=_engine())
+    carry = [t for t in result["tickets"] if t["idempotency"].startswith("carry-2026-11-17-QQQ-")]
+    assert carry and carry[0]["status"] == "approved_pending_dispatch", result
+
+
+def test_carryover_leaves_overnight_longs_and_todays_trades_alone(auto) -> None:
+    from app import sleeves
+
+    overnight = sorted(sleeves.overnight_symbols())
+    held = {"QQQ": {"qty": -39, "avg_price": 649.84}}
+    if overnight:
+        held[overnight[0]] = {"qty": 10, "avg_price": 50.0}
+        _bar(overnight[0], 50.0)
+    _bar("QQQ", 645.7)
+    _agent_state(positions=held)
+    with session() as conn:          # QQQ short opened today: Strategy A owns it until the close flatten
+        conn.execute("INSERT INTO paper_orders(idempotency, strategy, symbol, side, qty, order_type, status, request_json, "
+                     "created_at, updated_at, filled_qty, avg_fill_price) VALUES ('A-enter_short-QQQ-1','A','QQQ','sell',39,"
+                     "'market','filled','{}',?,?,39,649.84)", (NOW.isoformat(), NOW.isoformat()))
+    assert execution.carryover_exits(_engine(), NOW)["proposals"] == []
+
+
+def test_carryover_never_runs_in_the_flatten_window_or_outside_the_session(auto) -> None:
+    _bar("QQQ", 645.7)
+    _agent_state(positions={"QQQ": {"qty": -39, "avg_price": 649.84}})
+    assert execution.carryover_exits(_engine(), datetime(2026, 11, 17, 15, 45, tzinfo=NY))["status"] == "inactive"
+    assert execution.carryover_exits(_engine(), datetime(2026, 11, 17, 8, 0, tzinfo=NY))["status"] == "inactive"
