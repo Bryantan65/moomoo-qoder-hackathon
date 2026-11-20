@@ -126,6 +126,12 @@
     "size_down_equity": 98000,
     "note": "owner 2026-11-19 'increase current allocation to 15%': DIP/TREND equal-split of sleeve budget, max 15% of start-of-day equity per name, held names topped up below 75% of target; below $98k start-of-day equity revert to 1/N slots"
   },
+  "regime": {
+    "enabled": true,
+    "indexes": ["SPY", "QQQ", "IWM"],
+    "block_entries": ["dip"],
+    "note": "owner 2026-11-20 'go': price-only market regime. Index risk-off = close < SMA50 and SMA20 < SMA50; market RISK-OFF = majority. While RISK-OFF (or no data) DIP takes no new entries or top-ups; exits unchanged. No shorts or hedges: 2001-2026 research showed hedges and selling holdings lowered Sharpe (docs/market-regime.md)."
+  },
   "overnight_flatten": {
     "dates": [
       "2026-11-25",
