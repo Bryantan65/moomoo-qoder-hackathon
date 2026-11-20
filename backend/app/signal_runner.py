@@ -227,6 +227,35 @@ def _refresh_sip_bars(now: datetime) -> dict:
     return result
 
 
+SCOUT_OUTCOME_MAX_SYMBOLS = 12   # bounded: each new symbol uses moomoo historical-quote quota
+
+
+def _refresh_scout_outcome_bars(now: datetime) -> dict:
+    """After the regular close: 30m bars for every recent scout pick (both arms) that has none for its session, so
+    every pick can be scored, not only the ones the SIP gate let through. One page (~28 sessions) per symbol. A pick
+    still unscored after the fetch raises a warning event instead of staying a silent null."""
+    from . import memory, risk
+
+    calendar = market_calendar.session_for(now)
+    if not calendar.trading_day or now < calendar.rth_close:
+        return {"status": "skipped", "detail": "runs after the regular close"}
+    day = calendar.date.isoformat()
+    symbols = memory.unscored_picks(14, through=day)[:SCOUT_OUTCOME_MAX_SYMBOLS]
+    result: dict = {"symbols": symbols, "rows": {}, "errors": {}}
+    for symbol in symbols:
+        try:
+            result["rows"][symbol] = market_data.import_intraday(symbol, "30m", max_pages=1)
+        except Exception as exc:  # noqa: BLE001 - reported, never hidden
+            result["errors"][symbol] = str(exc)[:200]
+    still = sorted(set(symbols) & set(memory.unscored_picks(14, through=day)))
+    result["still_unscored"] = still
+    if still:
+        risk.record_event("scout", "scout_bars_missing", "warning",
+                          f"no 30m bars after the post-close fetch for: {', '.join(still)}")
+    result["status"] = "none" if not symbols else ("partial" if result["errors"] or still else "ok")
+    return result
+
+
 def _refresh_owner_bars(now: datetime) -> dict:
     """30m bars for active owner picks every run (entry cap and stop need fresh completed bars)."""
     from . import sleeves
@@ -298,6 +327,7 @@ def run_once(now: datetime | None = None, symbols: list[str] | None = None, refr
         sleeve_refresh = _refresh_sleeve_bars(now) if refresh else {"status": "skipped"}
         sip_refresh = _refresh_sip_bars(now) if refresh else {"status": "skipped"}
         owner_refresh = _refresh_owner_bars(now) if refresh else {"status": "skipped"}
+        scout_refresh = _refresh_scout_outcome_bars(now) if refresh else {"status": "skipped"}
         snapshots = [_snapshot(symbol, now) for symbol in symbols]
         ready = [snap for snap in snapshots if snap.get("status") == "ready"]
         fresh = [snap for snap in ready if snap.get("fresh")]
@@ -359,6 +389,7 @@ def run_once(now: datetime | None = None, symbols: list[str] | None = None, refr
             "sleeve_refresh": sleeve_refresh,
             "sip_refresh": sip_refresh,
             "owner_refresh": owner_refresh,
+            "scout_outcome_refresh": scout_refresh,
             "symbols": snapshots,
             "session": calendar.to_dict(),
             "execution": "disabled; no order was evaluated or sent",

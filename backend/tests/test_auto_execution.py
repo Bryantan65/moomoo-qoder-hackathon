@@ -662,3 +662,50 @@ def test_carryover_never_runs_in_the_flatten_window_or_outside_the_session(auto)
     _agent_state(positions={"QQQ": {"qty": -39, "avg_price": 649.84}})
     assert execution.carryover_exits(_engine(), datetime(2026, 11, 17, 15, 45, tzinfo=NY))["status"] == "inactive"
     assert execution.carryover_exits(_engine(), datetime(2026, 11, 17, 8, 0, tzinfo=NY))["status"] == "inactive"
+
+
+def test_flatten_retry_after_1545_passes_freshness_with_a_live_quote(auto) -> None:
+    """2026-11-19: at 15:45 ET the newest completed bar (15:30) is over 900s old, so retries failed data_freshness.
+    A fresh last-trade quote from the watchdog is newer data, not a looser limit."""
+    at = datetime(2026, 11, 17, 15, 50, tzinfo=NY)
+    _bar("SPY", 100.0, datetime(2026, 11, 17, 15, 35, tzinfo=NY))          # bar labelled 15:30
+    _agent_state(positions={"SPY": {"qty": -30, "avg_price": 100.0}}, at=at)
+    stale = _engine().evaluate(_intent(side="buy", qty=30, key="cover-stale"), now=at)
+    assert _rules(stale)["data_freshness"]["passed"] is False
+    execution.store_live_quote("SPY", int(at.timestamp()) - 20, 100.2)
+    fresh = _engine().evaluate(_intent(side="buy", qty=30, price=100.2, key="cover-fresh"), now=at)
+    assert _rules(fresh)["data_freshness"]["passed"] is True, fresh["violations"]
+    assert risk.LIMITS["max_data_age_seconds_intraday"] == 900                  # the limit itself is unchanged
+
+
+def test_reference_quote_ignores_older_and_future_live_quotes(auto) -> None:
+    at = datetime(2026, 11, 17, 15, 50, tzinfo=NY)
+    _bar("SPY", 100.0, datetime(2026, 11, 17, 15, 35, tzinfo=NY))
+    bar_ts = int(datetime(2026, 11, 17, 15, 30, tzinfo=NY).timestamp())
+    execution.store_live_quote("SPY", bar_ts - 600, 99.0)                       # older than the bar
+    assert execution.reference_quote("SPY", at) == (bar_ts, 100.0)
+    execution.store_live_quote("SPY", int(at.timestamp()) + 600, 99.0)          # stamped in the future
+    assert execution.reference_quote("SPY", at) == (bar_ts, 100.0)
+
+
+def test_watchdog_stores_live_quotes_only_for_positions_it_will_close(auto, monkeypatch) -> None:
+    from app import flatten_watch, moomoo, sleeves
+
+    at = datetime(2026, 11, 17, 15, 45, tzinfo=NY)
+    overnight = sorted(sleeves.overnight_symbols(at))
+    held = {"QQQ": {"qty": -39, "avg_price": 649.84}}
+    if overnight:
+        held[overnight[0]] = {"qty": 10, "avg_price": 50.0}
+    _agent_state(positions=held, at=at)
+    asked = []
+
+    def fake_quote(symbols):
+        asked.append(list(symbols))
+        payload = [{"code": "US.QQQ", "last_price": 645.04, "data_time": int(at.timestamp()) * 1000 - 5000,
+                    "sec_status": "NORMAL", "suspension": False}]
+        return moomoo.CliResult(args=[], ok=True, payload=payload, stderr="", duration_ms=1)
+
+    monkeypatch.setattr(moomoo, "quote", fake_quote)
+    out = flatten_watch.refresh_live_quotes(_engine(), at)
+    assert asked == [["QQQ"]] and out["status"] == "ok"
+    assert execution.reference_quote("QQQ", at) == (int(at.timestamp()) - 5, 645.04)
