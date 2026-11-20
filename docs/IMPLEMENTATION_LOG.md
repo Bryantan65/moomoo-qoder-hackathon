@@ -1317,3 +1317,24 @@ $25.4k cash). The 15:45/15:50/15:55 retries also failed `data_freshness`, becaus
 - Not changed: the 900s freshness limit (a mandatory check). Retries after 15:45 ET cannot pass it with 30m bars,
   so the first flatten slot (15:42 ET) is the one that must succeed. Open follow-up: a fresher close-window price.
 - Tests: 5 new; 329 passed. No frontend change (`npx tsc -b` not run: no TypeScript installed in this checkout).
+
+## Session 38 — Advisor run 1 follow-ups: scout scoring, fresh close-window prices (2026-11-20 SGT)
+
+The Desk Advisor's first run (1.6 credits) made three recommendations. Owner: "Fix alll".
+
+- #1 (QQQ short held overnight): fixed in Session 37 (buy-to-cover cash exemption, carryover exits). Overnight
+  sleeve sizing already caps each overnight position at 0.15 of basis. The QQQ position was an intraday Strategy A
+  trade that failed to flatten, not an overnight-sizing breach.
+- #2 (scout picks stored with bars=0): root cause: the signal runner only fetched bars for picks that pass the SIP gate
+  (confidence ≥ 0.6), so 6 of 7 picks were never scored. `memory.unscored_picks` + `signal_runner._refresh_scout_outcome_bars`:
+  after the regular close (the 16:01 and 16:31 ET runs) it fetches one page of 30m bars for every pick of the last
+  14 days, from both research arms, that has none (max 12 symbols per run, because of moomoo historical-quote
+  quota). A pick still unscored afterwards raises a `scout_bars_missing` warning event. This also feeds the live vs
+  shadow A/B.
+- Close-window freshness (Session 37 open item): the flatten watchdog (every 5 min) now fetches last-trade prices
+  through the quote-only CLI for positions it will close (`flatten_watch.refresh_live_quotes`), stored as
+  `quote.live.<SYMBOL>`. `execution.reference_quote` uses the newer of that quote and the latest completed bar, for
+  order checks and flatten pricing only. Strategy decisions still use bars. The 900s limit is unchanged (test).
+  Quotes older than the bar, or stamped in the future, are ignored.
+- #3 (NVDA lesson, n=1): approved as a watch-only lesson; no setting change.
+- Tests: 6 new; 335 passed.

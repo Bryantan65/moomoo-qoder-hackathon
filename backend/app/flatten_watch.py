@@ -40,7 +40,9 @@ def check(now: datetime | None = None, engine: execution.ExecutionEngine | None 
     age = engine.broker.state_age_seconds(now) if hasattr(engine.broker, "state_age_seconds") else 0.0
     fresh = age is not None and age <= execution.dispatch_setting("agent_state_max_age_seconds")
     created = None
+    quotes = None
     if window["active"] and fresh:
+        quotes = refresh_live_quotes(engine, now)
         created = engine.flatten_eod(now=now)
     every = {s: row for s, row in engine.broker.positions().items() if abs(float(row.get("qty") or 0.0)) > 1e-9}
     overnight = sleeves.overnight_symbols(now)
@@ -69,7 +71,38 @@ def check(now: datetime | None = None, engine: execution.ExecutionEngine | None 
         "state_age_seconds": age,
         "window": window,
         "flatten": created,
+        "live_quotes": quotes,
     }
+
+
+def refresh_live_quotes(engine: execution.ExecutionEngine, now: datetime) -> dict:
+    """Last-trade prices (quote-only CLI) for every position the flatten will close, so its retries are checked
+    against fresh data instead of the 15:30 ET bar. Best effort: a failure leaves the bars as the reference."""
+    from . import moomoo
+
+    overnight = sleeves.overnight_symbols(now)
+    symbols = sorted(s for s, row in engine.broker.positions().items()
+                     if abs(float(row.get("qty") or 0.0)) > 1e-9 and not (float(row["qty"]) > 0 and s in overnight))
+    if not symbols:
+        return {"status": "none", "symbols": []}
+    try:
+        result = moomoo.quote(symbols)
+    except Exception as exc:  # noqa: BLE001 - reported, never hidden
+        return {"status": "error", "symbols": symbols, "error": str(exc)[:200]}
+    if not result.ok:
+        return {"status": "error", "symbols": symbols, "error": (result.stderr or "")[-200:]}
+    stored = {}
+    rows = moomoo.envelope_data(result.payload)
+    for row in rows if isinstance(rows, list) else []:
+        symbol = str(row.get("code", "")).removeprefix("US.")
+        try:
+            ts, price = int(float(row["data_time"]) / 1000), float(row["last_price"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if symbol in symbols and row.get("sec_status", "NORMAL") == "NORMAL" and not row.get("suspension"):
+            execution.store_live_quote(symbol, ts, price)
+            stored[symbol] = {"ts": ts, "price": price}
+    return {"status": "ok" if len(stored) == len(symbols) else "partial", "symbols": symbols, "stored": stored}
 
 
 def _flat_since_last_snapshot(positions: dict) -> bool:

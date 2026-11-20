@@ -481,6 +481,34 @@ def latest_quote(symbol: str, now: datetime | None = None) -> tuple[int | None, 
     return int(last["ts"]), float(last["close"])
 
 
+LIVE_QUOTE_PREFIX = "quote.live."
+
+
+def store_live_quote(symbol: str, ts: int, price: float) -> None:
+    """A last-trade price from the quote-only feed (the flatten watchdog fetches these in the close window)."""
+    if ts > 0 and price > 0:
+        _set_state(LIVE_QUOTE_PREFIX + symbol, json.dumps({"ts": int(ts), "price": float(price)}))
+
+
+def reference_quote(symbol: str, now: datetime | None = None) -> tuple[int | None, float | None]:
+    """Price and timestamp that orders are checked against: the newer of the latest completed 30m bar and a stored
+    live quote. The freshness limit is unchanged; this only supplies fresher data when there is some. Without it,
+    the 15:30 bar is older than 900s from 15:45 ET, so every flatten retry failed `data_freshness` (2026-11-19).
+    A quote stamped in the future (clock skew beyond the bar tolerance) is ignored."""
+    ts, close = latest_quote(symbol, now)
+    raw = _state(LIVE_QUOTE_PREFIX + symbol)
+    if raw:
+        try:
+            live = json.loads(raw)
+            live_ts, live_price = int(live["ts"]), float(live["price"])
+        except (ValueError, KeyError, TypeError):
+            return ts, close
+        limit = int(_ny_today(now).timestamp()) + BAR_CLOCK_TOLERANCE_SECONDS
+        if live_price > 0 and live_ts <= limit and live_ts > (ts or 0):
+            return live_ts, live_price
+    return ts, close
+
+
 def _day_equity(total_asset: float, now: datetime) -> tuple[float, float]:
     day_key = f"execution.day_start_equity.{_ny_today(now).date().isoformat()}"
     stored = _state(day_key)
@@ -596,7 +624,7 @@ class ExecutionEngine:
         else:
             day_start = peak = None
 
-        ts, close = latest_quote(intent.symbol, now)
+        ts, close = reference_quote(intent.symbol, now)
         age = int(now.timestamp() - ts) if ts else None
         calendar = market_calendar.session_for(now)
         phase = calendar.phase
@@ -644,7 +672,7 @@ class ExecutionEngine:
             check(
                 "stale_price",
                 deviation <= EXECUTION_LIMITS["stale_price_pct"],
-                f"{intent.symbol} order {price:.4f} vs last close {close:.4f} ({deviation:.2%})",
+                f"{intent.symbol} order {price:.4f} vs reference {close:.4f} ({deviation:.2%})",
             )
         else:
             check("stale_price", False, f"{intent.symbol}: no 30m bar to validate price against")
@@ -1066,7 +1094,7 @@ class ExecutionEngine:
             if close_qty <= 0:
                 results.append({"symbol": symbol, "status": "skipped", "reason": "fractional position; no flip allowed"})
                 continue
-            ts, close = latest_quote(symbol, now)
+            ts, close = reference_quote(symbol, now)
             price = close or float(row.get("avg_price") or 0.0)
             # Outside regular hours only limit orders exist, so a delayed flatten cannot pretend
             # to be a market order.

@@ -199,6 +199,29 @@ def scout_outcomes(limit_days: int = 30) -> list[dict]:
     return out
 
 
+def unscored_picks(limit_days: int = 14, through: str | None = None) -> list[str]:
+    """Tickers of accepted scout picks (live and shadow arms) whose session, on or before `through` (NY date),
+    has no stored 30m bars. The signal runner only fetches bars for picks that pass the SIP gate, so most picks
+    were never scored (advisor recommendation, 2026-11-20)."""
+    from . import ai_agents
+
+    today = datetime.now(NY).date()
+    through = through or today.isoformat()
+    since = (datetime.fromisoformat(through).date() - timedelta(days=limit_days)).isoformat()
+    missing: set[str] = set()
+    with session() as conn:
+        ai_agents._ensure(conn)
+        rows = [dict(r) for table in ai_agents.SIP_TABLES.values() for r in conn.execute(
+            f"SELECT session_date, payload_json FROM {table} WHERE status='accepted' AND session_date>=? AND session_date<=?",
+            (since, through))]
+    for row in rows:
+        for cand in json.loads(row["payload_json"]).get("candidates", []):
+            ticker = str(cand.get("ticker") or "").upper()
+            if ticker and _session_move(ticker, row["session_date"])["bars"] == 0:
+                missing.add(ticker)
+    return sorted(missing)
+
+
 def _session_move(symbol: str, day: str) -> dict:
     start = datetime.fromisoformat(day).replace(hour=9, minute=30, tzinfo=NY)
     end = start.replace(hour=16, minute=0)
