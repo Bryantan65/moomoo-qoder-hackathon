@@ -697,8 +697,17 @@ class ExecutionEngine:
         check("order_type_session", type_ok, type_detail)
 
         if intent.side == "buy":
+            # A buy-to-cover returns borrowed shares (the short's proceeds already sit in the account); requiring
+            # free cash for it trapped a QQQ short overnight on 2026-11-19 after the overnight sleeves had used the
+            # cash. Only a buy that adds exposure must be paid for.
             cost = intent.qty * price * (1 + EXECUTION_LIMITS["cash_buffer"]) + intent.qty * 0.0035
-            check("buying_power", cost <= (_to_float(cash.get("cash"), 0.0) or 0.0), f"buy cost {cost:.2f} vs cash {cash.get('cash')}")
+            available = _to_float(cash.get("cash"), 0.0) or 0.0
+            covers = existing < -1e-9 and projected <= 1e-9          # shrinks a short without flipping to a long
+            check(
+                "buying_power",
+                covers or cost <= available,
+                f"buy cost {cost:.2f} vs cash {cash.get('cash')}" + ("; buy-to-cover exempt" if covers else ""),
+            )
         elif entry:
             capacity = self.broker.short_capacity(intent.symbol)
             check(
@@ -1539,6 +1548,42 @@ def claim_tickets(agent_id: str, *, limit: int = 10, now: datetime | None = None
     return {"claimed": claimed, "withdrawn": withdrawn, "agent_id": agent_id, "claimed_at": _utc_iso(now)}
 
 
+def carryover_exits(engine: ExecutionEngine, now: datetime | None = None) -> dict:
+    """Positions left open past a close they should have been flat at (a blocked flatten, a missed run).
+
+    A position is a carryover when it was not allowed overnight (any short; a long outside the overnight sleeves
+    and owner picks, judged without today's flatten-day override) and nothing on that symbol has filled since
+    today's NY midnight, so it cannot be one of today's intraday trades. During the regular session it gets a
+    market exit capped at the open quantity (never flips), one key per completed bar so a failed exit retries on
+    the next cycle. It goes through the same `submit` checks as every other ticket.
+    """
+    now = _ny_today(now)
+    if market_calendar.session_for(now).phase != "open" or flatten_window(now)["active"]:
+        return {"status": "inactive", "proposals": []}
+    allowed_long = sleeves.overnight_symbols() | set(sleeves.owner_picks())
+    with session() as conn:
+        traded_today = {row["symbol"] for row in conn.execute(
+            "SELECT DISTINCT symbol FROM paper_orders WHERE status IN ('filled','partially_filled') AND updated_at >= ?",
+            (_day_start_utc(now),)).fetchall()}
+    proposals: list[dict] = []
+    for symbol, row in sorted(engine.broker.positions().items()):
+        qty = float(row.get("qty") or 0.0)
+        if abs(qty) < 1e-9 or (qty > 0 and symbol in allowed_long) or symbol in traded_today:
+            continue
+        close_qty = math.floor(abs(qty) + 1e-9)
+        ts, close = latest_quote(symbol, now)
+        if close_qty <= 0 or ts is None:
+            continue
+        proposals.append({
+            "strategy": "execution", "symbol": symbol, "action": "exit_carryover",
+            "side": "sell" if qty > 0 else "buy", "qty": close_qty, "price": close,
+            "order_type": "market", "limit_price": None,
+            "idempotency": f"carry-{now.date().isoformat()}-{symbol}-{ts}",
+            "reason": f"carried over from a prior session ({qty:g} held, not allowed overnight)",
+        })
+    return {"status": "ok", "proposals": proposals}
+
+
 def run_cycle(now: datetime | None = None, engine: ExecutionEngine | None = None) -> dict:
     """One execution cycle, triggered by the agent right after it posts fresh broker state.
 
@@ -1563,13 +1608,16 @@ def run_cycle(now: datetime | None = None, engine: ExecutionEngine | None = None
         daily = daily_sleeve_proposals(engine, now)
         sip = sip_proposals(engine, now)
         owner = owner_proposals(engine, now)
+        carry = carryover_exits(engine, now)
         mode = "proposals"
         detail = {key: proposals.get(key) for key in ("status", "reason")}
         detail["sleeves"] = {"status": daily.get("status"), "count": len(daily.get("proposals", []))}
         detail["sip"] = {"status": sip.get("status"), "count": len(sip.get("proposals", [])), "notes": sip.get("notes", {})}
         detail["owner"] = {"status": owner.get("status"), "count": len(owner.get("proposals", [])), "notes": owner.get("notes", {})}
-        for proposal in (proposals.get("proposals", []) + daily.get("proposals", []) + sip.get("proposals", [])
-                         + owner.get("proposals", [])):
+        detail["carryover"] = {"status": carry.get("status"), "count": len(carry.get("proposals", []))}
+        # Carryover exits go first so a strategy's same-symbol ticket waits behind them (one open ticket per symbol).
+        for proposal in (carry.get("proposals", []) + proposals.get("proposals", []) + daily.get("proposals", [])
+                         + sip.get("proposals", []) + owner.get("proposals", [])):
             intent = Intent(
                 strategy=proposal["strategy"],
                 symbol=proposal["symbol"],

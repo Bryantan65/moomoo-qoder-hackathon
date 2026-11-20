@@ -1291,3 +1291,29 @@ assistant is made by Anthropic and gave no buy/sell view.
   cannot double-trade it. The signal runner refreshes ANT 30m bars every run.
 - Tests `tests/test_owner_pick.py` (9), incl. a full cycle producing an `approved_pending_dispatch` limit ticket.
   322 passed.
+
+## Session 36 — ANT sizing and placeholder bars (2026-11-19/20 SGT)
+
+- PR #29 (owner: "ant 7k"): `owner_picks.ANT.notional` $10k → $7k. At $10k, a $105 fill stopped at $83 loses about
+  $2,095, more than the 2% daily loss limit; at $7k it is about $1,470. Test: worst case ≤ 75% of the daily loss limit.
+- PR #30: before the IPO opened, moomoo emitted zero-volume $83 placeholder bars. Ticket 18 was priced from one and
+  the broker rejected it (0 filled). `_latest_traded_bar` now ignores zero-volume bars, and a failed ticket does not
+  use up the one-shot entry. Test with a placeholder bar. ANT then filled 69 @ $100.831 (ticket 19).
+
+## Session 37 — Buy-to-cover no longer needs free cash; carryover exits (2026-11-20 SGT)
+
+Incident (2026-11-19 close): the 15:33 ET overnight-sleeve top-ups left $19.2k cash. The Strategy A QQQ short (-39,
+about $25k) then failed the execution `buying_power` check at 15:42 ET (it treated the cover as a purchase needing
+$25.4k cash). The 15:45/15:50/15:55 retries also failed `data_freshness`, because the newest completed 30m bar
+(15:30) was over 900s old. The short was held overnight. Owner: "Fix it".
+
+- `ExecutionEngine.evaluate`: a buy that shrinks a short without flipping it long is exempt from `buying_power`
+  (the short's proceeds already sit in the account). A buy that flips to a long still needs cash (test). risk.py is
+  unchanged.
+- `carryover_exits` (first in each regular-session cycle, outside the flatten window): any short, or a long outside
+  the overnight sleeves and owner picks, with no fill on that symbol since NY midnight, gets a market exit capped at
+  the open quantity. One key per bar (`carry-<date>-<symbol>-<bar ts>`), so a failed exit retries on the next cycle.
+  Normal `submit` checks apply.
+- Not changed: the 900s freshness limit (a mandatory check). Retries after 15:45 ET cannot pass it with 30m bars,
+  so the first flatten slot (15:42 ET) is the one that must succeed. Open follow-up: a fresher close-window price.
+- Tests: 5 new; 329 passed. No frontend change (`npx tsc -b` not run: no TypeScript installed in this checkout).
