@@ -1338,3 +1338,20 @@ The Desk Advisor's first run (1.6 credits) made three recommendations. Owner: "F
   Quotes older than the bar, or stamped in the future, are ignored.
 - #3 (NVDA lesson, n=1): approved as a watch-only lesson; no setting change.
 - Tests: 6 new; 335 passed.
+
+## Session 39 — Market regime detector (2026-11-20 SGT)
+
+Owner: "if market is falling why doesnt the system adjust", then "go". Full research and reasons in
+`docs/market-regime.md`.
+
+- `app/regime.py`: price-only regime (majority of SPY/QQQ/IWM with close < SMA50 and SMA20 < SMA50). Completed data
+  only (no-lookahead test: today's mid-session daily bar and an unfinished 30m bar are ignored). UNKNOWN fails
+  closed. `daily_sleeve_proposals` blocks DIP entries and top-ups while RISK-OFF/UNKNOWN; exits are never blocked
+  (test). `GET /api/regime`; the agents' desk brief carries a regime line. The signal runner now also imports QQQ
+  daily bars (the regime needs them; QQQ is not an overnight symbol).
+- Research (2001-2026, moomoo daily, script in `docs/research/`): the entry filter kept DIP's Sharpe (0.58 → 0.60) at
+  lower volatility. Hedges, shorts and selling holdings all lowered Sharpe, so they are not built.
+- Found while researching: the stored daily bar for "today" is the 10:01 ET mid-session value until the next
+  morning's import corrects it. DIP never reads it (prior sessions only), but anything reading the latest daily close
+  after hours sees a partial value. The regime avoids it the same way.
+- Tests: 5 new; 340 passed.

@@ -255,6 +255,17 @@ def brief(account_id: str | None = None, now: datetime | None = None, lessons: l
     acct = _latest_account()
     if acct:
         lines += [f"Account: total ${acct['total_asset']:,.2f}, cash ${acct['cash']:,.2f} (as of {acct['ts']}).", ""]
+    try:
+        from . import regime
+
+        state = regime.current()
+        detail = ", ".join(f"{i['symbol']} {i['close']} vs SMA50 {i['sma50']} ({i['from_60d_high_pct']:+.1f}% from 60d high)"
+                           for i in state["indexes"] if i.get("risk_off") is not None)
+        blocked = ", ".join(state["blocks_entries_for"]) or "none"
+        lines += [f"Market regime: {state['regime'].upper()} ({state['votes']}; {detail}). "
+                  f"Sleeves blocked from new entries: {blocked}.", ""]
+    except Exception:  # noqa: BLE001 - the brief must render even if bars are missing
+        lines += ["Market regime: unavailable.", ""]
     lines.append("## Open positions")
     if s_all["open_positions"]:
         for p in s_all["open_positions"][:20]:

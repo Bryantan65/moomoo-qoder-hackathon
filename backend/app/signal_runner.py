@@ -171,15 +171,18 @@ def _refresh_sleeve_bars(now: datetime) -> dict:
     right after it closes. Failures are reported per symbol; a missing bar simply means no decision that day."""
     from . import sleeves
 
+    from . import regime
+
     symbols = sorted(sleeves.overnight_symbols())
     if not symbols:
         return {"status": "none"}
+    daily_symbols = sorted(set(symbols) | set(regime.config()["indexes"]))   # the regime needs QQQ's daily closes too
     result: dict = {"daily": {}, "intraday": {}, "errors": {}}
     today = now.date().isoformat()
     with session() as conn:
         row = conn.execute("SELECT value FROM system_state WHERE key=?", (DAILY_REFRESH_KEY,)).fetchone()
     if not row or row["value"] != today:
-        for symbol in symbols:
+        for symbol in daily_symbols:
             try:
                 result["daily"][symbol] = market_data.import_daily(symbol)
             except Exception as exc:  # noqa: BLE001 - reported, never hidden

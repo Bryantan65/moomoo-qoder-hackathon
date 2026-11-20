@@ -1005,6 +1005,15 @@ def post_agent_note(payload: dict = Body(...)) -> JSONResponse:
     return JSONResponse(status_code=code, content=body)
 
 
+@app.get("/api/regime")
+def market_regime() -> dict:
+    """Market regime (price-only, deterministic): normal / risk_off / unknown, per-index detail, and which sleeves
+    it is currently keeping from adding exposure."""
+    from . import regime
+
+    return regime.current()
+
+
 @app.get("/api/advisor/recommendations")
 def get_recommendations() -> dict:
     return {"recommendations": advisor.recommendations(100), "lessons": advisor.lessons(active_only=False),

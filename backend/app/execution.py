@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from . import ai_agents, daily_strategies, market_calendar, market_data, risk, sleeves, strategy_noise_band as strat
+from . import ai_agents, daily_strategies, market_calendar, market_data, regime, risk, sleeves, strategy_noise_band as strat
 from .config import settings
 from .db import session
 from .watchdog import TIMEFRAME_LIMIT_SECONDS
@@ -1980,6 +1980,7 @@ def daily_sleeve_proposals(engine: ExecutionEngine, now: datetime | None = None)
     if sizing["mode"] == "equal_split" and basis < sizing["size_down_equity"]:
         sizing = {**sizing, "mode": "slots", "sized_down": True}
     pre_holiday = sleeves.flatten_day(now)
+    market = regime.current(now)
     proposals: list[dict] = []
     skipped: dict[str, str] = {}
     day = now.date().isoformat()
@@ -2038,6 +2039,10 @@ def daily_sleeve_proposals(engine: ExecutionEngine, now: datetime | None = None)
             topups = [(s, p, q, w * scale) for s, p, q, w in topups]
             wants = [(s, p, d, w * scale) for s, p, d, w in wants]
 
+        if regime.blocks_entries(sleeve.kind, market) and (wants or topups):
+            for symbol, *_ in wants + topups:
+                skipped[symbol] = f"market regime {market['regime']} ({market['votes']}): no new entries or top-ups"
+            wants, topups = [], []
         for symbol, price, decision, dollars in wants:
             qty = float(math.floor(dollars / price))
             if qty <= 0:
@@ -2053,4 +2058,4 @@ def daily_sleeve_proposals(engine: ExecutionEngine, now: datetime | None = None)
             proposals.append(proposal(sleeve, symbol, "add_long", qty, price,
                                       f"top up to {sizing['max_position']:.0%} sizing target", ref))
     return {"status": "ok", "as_of": now.isoformat(), "proposals": proposals, "skipped": skipped,
-            "sizing": sizing, "flatten_day": pre_holiday}
+            "sizing": sizing, "flatten_day": pre_holiday, "regime": market}
