@@ -1868,7 +1868,7 @@ def overnight_sizing() -> dict:
 def owner_proposals(engine: ExecutionEngine, now: datetime | None = None) -> dict:
     """Owner discretionary picks (owner decision 2026-11-19, ANT IPO): one entry per pick, limit order capped at
     max_price for at most `notional` dollars, only from a completed 30m bar of today; exit when a completed 30m bar
-    closes below stop_close_below. Held overnight inside the pick's window; the close flatten sells it on a flatten
+    closes below stop_close_below, or at market from `sell_from` when the owner orders an exit. Held overnight inside the pick's window; the close flatten sells it on a flatten
     day or after `until`. Every ticket goes through the same deterministic checks as the strategies."""
     now = _ny_today(now)
     picks = sleeves.owner_picks(now)
@@ -1896,7 +1896,17 @@ def owner_proposals(engine: ExecutionEngine, now: datetime | None = None) -> dic
             notes[symbol] = f"latest bar is {age}s old"
             continue
         if held > 0:
-            if close < pick["stop_close_below"]:
+            if pick.get("sell_from") and day >= pick["sell_from"]:
+                # Owner exit order: sell at market from the first completed bar of sell_from; one key per bar so
+                # a failed exit retries on the next cycle.
+                proposals.append({
+                    "strategy": sleeves.OWNER_KEY, "symbol": symbol, "action": "exit_long", "side": "sell",
+                    "qty": float(math.floor(held + 1e-9)), "price": round(close, 4), "order_type": "market",
+                    "limit_price": None, "idempotency": f"{sleeves.OWNER_KEY}-sell-{symbol}-{ts}",
+                    "reason": f"owner exit order: sell from {pick['sell_from']}",
+                    "reference": {"sell_from": pick["sell_from"], "close": close},
+                })
+            elif close < pick["stop_close_below"]:
                 proposals.append({
                     "strategy": sleeves.OWNER_KEY, "symbol": symbol, "action": "exit_long", "side": "sell",
                     "qty": float(math.floor(held + 1e-9)), "price": round(close, 4), "order_type": "market",
@@ -1904,6 +1914,9 @@ def owner_proposals(engine: ExecutionEngine, now: datetime | None = None) -> dic
                     "reason": f"30m close {close:.2f} < owner stop {pick['stop_close_below']:.2f}",
                     "reference": {"stop": pick["stop_close_below"], "close": close},
                 })
+            continue
+        if pick.get("sell_from") and day >= pick["sell_from"]:
+            notes[symbol] = f"owner exit order from {pick['sell_from']}: no entries"
             continue
         if flatten_day_or_after(pick, now):
             notes[symbol] = "no entries on a flatten day"

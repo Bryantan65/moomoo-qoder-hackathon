@@ -102,7 +102,7 @@ OWNER_KEY = "OWNER"
 
 def owner_picks(now: datetime | None = None) -> dict[str, dict]:
     """Owner discretionary picks (`owner_picks` in config): {symbol: {notional, max_price, stop_close_below, from,
-    until}}. Invalid entries are dropped (fail closed). With `now`, only picks whose [from, until] covers today."""
+    until, optional sell_from}}. Invalid entries are dropped (fail closed). With `now`, only picks whose [from, until] covers today."""
     raw = settings.raw.get("owner_picks") or {}
     out: dict[str, dict] = {}
     today = now.astimezone(market_calendar.NY).date().isoformat() if now else None
@@ -116,6 +116,11 @@ def owner_picks(now: datetime | None = None) -> dict[str, dict]:
             continue
         if not (0 < pick["notional"] <= 20_000 and 0 < pick["stop_close_below"] < pick["max_price"]):
             continue
+        if spec.get("sell_from") is not None:
+            sell_from = str(spec["sell_from"])
+            if not (len(sell_from) == 10 and pick["from"] <= sell_from <= pick["until"]):
+                continue
+            pick["sell_from"] = sell_from
         if today and not (pick["from"] <= today <= pick["until"]):
             continue
         out[str(symbol)] = pick

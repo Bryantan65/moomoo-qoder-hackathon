@@ -1355,3 +1355,18 @@ Owner: "if market is falling why doesnt the system adjust", then "go". Full rese
   morning's import corrects it. DIP never reads it (prior sessions only), but anything reading the latest daily close
   after hours sees a partial value. The regime avoids it the same way.
 - Tests: 5 new; 340 passed.
+
+## Session 40 — Owner exit order for ANT (2026-11-21 SGT)
+
+Owner: "Fkkkk just sell" (written authorization to exit ANT). ANT closed Fri Nov 20 at $88.91 against a $100.83
+entry (69 sh, -$822 unrealized; intraday low $83.05, five cents above the $83 stop). Market closed for the weekend.
+
+- New optional owner-pick field `sell_from` (YYYY-MM-DD inside [from, until], else the pick fails closed). From that
+  date `owner_proposals` proposes a market sell of the whole holding on each completed 30m bar (one key per bar, so a
+  failed exit retries next cycle) and never re-enters. The ticket goes through the same `submit` checks as every
+  other ticket (cycle test: approved_pending_dispatch).
+- Why not just shorten `until`: that would also stop the owner bar refresh (stale-price block on the exit) and
+  `carryover_exits` judges owner picks without dates, so the holding would not be picked up as a carryover.
+- Config: ANT `sell_from` = 2026-11-23, so the first cycle after the first completed bar on Monday (10:03 ET,
+  11:03pm SGT) sells it. The $83 stop and the Nov 25 flatten stay as backstops.
+- Tests: 6 new; 346 passed. No frontend change (`npx tsc -b` not run: TypeScript is not installed on this host).

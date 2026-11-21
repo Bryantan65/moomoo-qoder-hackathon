@@ -146,7 +146,8 @@
       "stop_close_below": 83,
       "from": "2026-11-19",
       "until": "2026-11-25",
-      "note": "owner 2026-11-19 '10000, max 105' + 'Below $83 IPO price' + 'go': Anthropic IPO (priced $83). One-shot limit buy <= $105 for <= $10,000 from a completed 30m bar; exit on a 30m close below $83; held overnight; sold by the Nov 25 pre-holiday flatten. Discretionary owner trade, logged as strategy OWNER. Resized 2026-11-19 'ant 7k': at $10k a $105 fill stopped at $83 loses ~$2,095, more than the 2% ($2,000) daily loss limit; $7k caps it near $1,470."
+      "sell_from": "2026-11-23",
+      "note": "owner 2026-11-21 'just sell': exit at market from the first completed 30m bar on Mon 2026-11-23 (sell_from), after ANT closed $88.91 on Nov 20 (-$822 unrealized, intraday low $83.05). Earlier: owner 2026-11-19 '10000, max 105' + 'Below $83 IPO price' + 'go': Anthropic IPO (priced $83). One-shot limit buy <= $105 for <= $10,000 from a completed 30m bar; exit on a 30m close below $83; held overnight; sold by the Nov 25 pre-holiday flatten. Discretionary owner trade, logged as strategy OWNER. Resized 2026-11-19 'ant 7k': at $10k a $105 fill stopped at $83 loses ~$2,095, more than the 2% ($2,000) daily loss limit; $7k caps it near $1,470."
     }
   },
   "qoder_memory": {
