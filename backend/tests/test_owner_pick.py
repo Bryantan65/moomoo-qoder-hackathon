@@ -153,3 +153,68 @@ def test_cycle_turns_the_pick_into_a_checked_limit_ticket(monkeypatch):
     with session() as conn:
         row = conn.execute("SELECT order_type, limit_price, request_json FROM paper_orders WHERE idempotency=?", (key[0],)).fetchone()
     assert row["order_type"] == "limit" and row["limit_price"] == pytest.approx(98.49)
+
+
+# --- Owner exit order (owner 2026-11-21 "just sell"): sell_from ------------------------------------------------
+
+SELL = {"ANT": {**PICK["ANT"], "sell_from": "2026-11-23"}}
+MON = datetime(2026, 11, 23, 10, 3, tzinfo=NY)                  # first cycle after the first completed bar
+
+
+def _hold_ant(at, qty=69, price=100.831):
+    _agent_state(positions={"ANT": {"qty": qty, "avg_price": price}}, at=at)
+    with session() as conn:
+        conn.execute("INSERT INTO execution_positions(account_id, symbol, qty, avg_price, source, updated_at) VALUES (?,?,?,?,?,?)",
+                     (execution.settings.account_id, "ANT", qty, price, "broker", at.isoformat()))
+        conn.execute("INSERT INTO paper_orders(idempotency, strategy, symbol, side, qty, order_type, status, request_json, "
+                     "created_at, updated_at, filled_qty, avg_fill_price) VALUES ('OWNER-enter-ANT-1','OWNER','ANT','buy',?,"
+                     "'limit','filled','{}',?,?,?,?)", (qty, DAY.isoformat(), DAY.isoformat(), qty, price))
+
+
+def test_sell_from_exits_at_market_on_the_first_bar_above_the_stop(monkeypatch):
+    _owner(monkeypatch, picks=SELL)
+    _bar30("ANT", MON.replace(minute=0), 90.0)                   # above the $83 stop: only the owner order sells
+    _hold_ant(MON)
+    sell = _rows(MON)[("ANT", "exit_long")]
+    assert sell["qty"] == 69 and sell["order_type"] == "market" and sell["side"] == "sell"
+    assert sell["idempotency"].startswith("OWNER-sell-ANT-") and "sell from 2026-11-23" in sell["reason"]
+
+
+def test_sell_from_does_nothing_before_its_date(monkeypatch):
+    _owner(monkeypatch, picks=SELL)
+    fri = datetime(2026, 11, 20, 10, 3, tzinfo=NY)
+    _bar30("ANT", fri.replace(minute=0), 90.0)
+    _hold_ant(fri)
+    assert execution.owner_proposals(_engine(), fri)["proposals"] == []
+    assert "ANT" in sleeves.overnight_symbols(fri)
+
+
+def test_sell_from_never_buys_back_once_flat(monkeypatch):
+    _owner(monkeypatch, picks=SELL)
+    _bar30("ANT", MON.replace(minute=0), 90.0)
+    _agent_state(at=MON)
+    result = execution.owner_proposals(_engine(), MON)
+    assert result["proposals"] == [] and "owner exit order" in result["notes"]["ANT"]
+
+
+def test_sell_from_outside_the_window_fails_closed(monkeypatch):
+    _owner(monkeypatch, picks={"ANT": {**PICK["ANT"], "sell_from": "2026-12-01"}})
+    assert sleeves.owner_picks(MON) == {}
+
+
+def test_cycle_turns_the_owner_sell_into_a_checked_market_ticket(monkeypatch):
+    _owner(monkeypatch, picks=SELL)
+    _bar30("ANT", MON.replace(minute=0), 90.0)
+    _hold_ant(MON)
+    result = execution.run_cycle(now=MON, engine=_engine())
+    tickets = {t["idempotency"]: t["status"] for t in result["tickets"]}
+    key = [k for k in tickets if k.startswith("OWNER-sell-ANT-")]
+    assert key, result["detail"]
+    assert tickets[key[0]] == "approved_pending_dispatch"
+
+
+def test_deployed_ant_sell_order_is_monday():
+    import json
+
+    deployed = json.loads((config.ROOT / "config" / "trading.json").read_text())["owner_picks"]["ANT"]
+    assert deployed["sell_from"] == "2026-11-23"
