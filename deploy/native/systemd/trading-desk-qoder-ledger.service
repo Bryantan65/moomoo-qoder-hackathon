@@ -1,0 +1,26 @@
+[Unit]
+Description=Record every Qoder cloud session (agent, status, credits) in the desk's agent_runs ledger (read-only API)
+After=trading-desk-api.service
+OnFailure=trading-desk-alert@%N.service
+
+[Service]
+Type=oneshot
+User=trading-desk
+Group=trading-desk
+EnvironmentFile=/etc/trading-desk/desk.env
+Environment=HOME=/var/lib/trading-desk
+Environment=PYTHONUNBUFFERED=1
+# The Qoder token stays root-owned; systemd hands this unit a private copy (never in the environment or logs).
+LoadCredential=qoder-pat:/etc/trading-desk/qoder-pat
+WorkingDirectory=/opt/trading-desk/app/backend
+ExecStart=/opt/trading-desk/venv/bin/python -m app.qoder_ledger
+TimeoutStartSec=3min
+Nice=10
+ReadWritePaths=/var/lib/trading-desk
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+SyslogIdentifier=trading-desk-qoder-ledger

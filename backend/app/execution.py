@@ -2055,6 +2055,16 @@ def daily_sleeve_proposals(engine: ExecutionEngine, now: datetime | None = None)
         if regime.blocks_entries(sleeve.kind, market) and (wants or topups):
             for symbol, *_ in wants + topups:
                 skipped[symbol] = f"market regime {market['regime']} ({market['votes']}): no new entries or top-ups"
+            try:  # what-if record for the nightly dream replay; never allowed to affect trading
+                from . import dream
+
+                dream.record_blocked(now.date().isoformat(), [
+                    {"symbol": s, "close": round(p, 4), "dollars": round(w, 2), "kind": kind, "sleeve": sleeve.key}
+                    for kind, rows in (("entry", [(s, p, w) for s, p, _, w in wants]),
+                                       ("top-up", [(s, p, w) for s, p, _, w in topups]))
+                    for s, p, w in rows])
+            except Exception:  # noqa: BLE001
+                pass
             wants, topups = [], []
         for symbol, price, decision, dollars in wants:
             qty = float(math.floor(dollars / price))

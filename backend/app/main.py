@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from . import accounts, advisor, ai_agents, backtests, broker_sync, cloud_schedule, enhanced_momentum, execution, market_calendar, market_data, market_intelligence, memory, moomoo, news_hunter, risk, signal_runner, strategy_noise_band as strat, watchdog
 from .config import settings
@@ -301,8 +301,18 @@ class TicketReportRequest(BaseModel):
     broker_order_id: str | None = Field(default=None, max_length=128)
     broker_status: str | None = Field(default=None, max_length=64)
     filled_qty: FINITE = Field(default=0.0, ge=0)
-    avg_price: FINITE | None = Field(default=None, gt=0)
+    avg_price: FINITE | None = Field(default=None, ge=0)
     error: str | None = Field(default=None, max_length=1000)
+
+    @model_validator(mode="after")
+    def _price_zero_means_unfilled(self) -> "TicketReportRequest":
+        # The broker reports avg_price 0 for an order with no fill yet; that is "no price", not a 422 (the execution
+        # agent hit this on every submitted-but-unfilled report). A fill at price 0 is still rejected.
+        if self.avg_price == 0:
+            if self.filled_qty > 0:
+                raise ValueError("avg_price must be > 0 when filled_qty > 0")
+            self.avg_price = None
+        return self
 
 
 def _engine_intent(request: ExecutionIntentRequest) -> execution.Intent:
@@ -982,7 +992,39 @@ def advisor_context() -> dict:
         "recommendations": advisor.recommendations(20),
         "lessons": advisor.lessons(),
         "limits": {"max_pending": advisor.MAX_PENDING, "max_per_day": advisor.MAX_PER_DAY},
+        "dream": _dream_or_error(),
     }
+
+
+def _dream_or_error() -> dict:
+    from . import dream
+
+    try:
+        return dream.compute()
+    except Exception as exc:  # noqa: BLE001 - the advisor must still get its context
+        return {"status": "error", "error": type(exc).__name__}
+
+
+@app.get("/api/qoder/runs")
+def qoder_runs(recent: int = 25) -> dict:
+    """Every Qoder cloud session (from the session usage records): runs and credits by agent and by day."""
+    from . import qoder_ledger
+
+    return qoder_ledger.summary(max(1, min(recent, 200)))
+
+
+@app.get("/api/qoder/learning")
+def qoder_learning() -> dict:
+    """Learning-loop evidence: recommendations, owner decisions, approved lessons, agent notes that cite memory."""
+    from . import learning
+
+    return learning.chain()
+
+
+@app.get("/api/dream")
+def dream_view() -> dict:
+    """Nightly what-if replay (also in the Advisor's context and the agents' memory). Read-only."""
+    return _dream_or_error()
 
 
 @app.get("/api/advisor/journal", dependencies=[Depends(require_intel_token)])

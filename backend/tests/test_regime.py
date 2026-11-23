@@ -83,3 +83,22 @@ def test_disabled_regime_never_blocks(monkeypatch):
     monkeypatch.setattr(regime, "settings", replace(regime.settings, raw={**regime.settings.raw, "regime": {"enabled": False}}))
     state = regime.current(DECISION_NOW)
     assert state["regime"] == "unknown" and not regime.blocks_entries("dip", state)
+
+
+def test_a_regime_block_is_recorded_for_the_dream_replay_and_places_nothing(monkeypatch):
+    import json as _json
+
+    _settings(monkeypatch)
+    _agent_state(at=DECISION_NOW)
+    _daily("QQQ", _downtrend(), YESTERDAY)
+    _daily("IWM", _downtrend(), YESTERDAY)
+    prior = _oversold_history()
+    _setup_symbol("SPY", prior, decision_close=prior[-1] * 0.99)
+    result = execution.daily_sleeve_proposals(_engine(), DECISION_NOW)
+    assert not [p for p in result["proposals"] if p["side"] == "buy"]
+    with session() as conn:
+        row = conn.execute("SELECT value FROM system_state WHERE key=?",
+                           ("regime.blocked." + DECISION_NOW.date().isoformat(),)).fetchone()
+        conn.execute("DELETE FROM system_state WHERE key LIKE 'regime.blocked.%'")
+    blocked = {b["symbol"]: b for b in _json.loads(row["value"])}
+    assert blocked["SPY"]["kind"] == "entry" and blocked["SPY"]["close"] > 0 and blocked["SPY"]["dollars"] > 0

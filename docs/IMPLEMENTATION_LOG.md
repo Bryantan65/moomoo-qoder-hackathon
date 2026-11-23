@@ -1370,3 +1370,35 @@ entry (69 sh, -$822 unrealized; intraday low $83.05, five cents above the $83 st
 - Config: ANT `sell_from` = 2026-11-23, so the first cycle after the first completed bar on Monday (10:03 ET,
   11:03pm SGT) sells it. The $83 stop and the Nov 25 flatten stay as backstops.
 - Tests: 6 new; 346 passed. No frontend change (`npx tsc -b` not run: TypeScript is not installed on this host).
+
+## Session 41 — Qoder credits, schedules, research movers check, ledger, learning page, dream (2026-11-23 SGT)
+
+Owner: "is my credit amount still ok", "fix schedules + pause shadow", "change it for tmr", then "do it all".
+
+- **Credits.** Session usage (GET /cloud/sessions) showed 1,737 credits over 103 sessions; the owner's console showed
+  1,805 plan credits left and add-on credits used up. Unchanged, the run rate would have exhausted credits around Wed
+  Nov 25 and stopped the execution agent before the mandatory final flatten.
+- **Cron bug.** `3,33 10-15 1-25,28-31 * 1-5` fires when the day-of-month OR the day-of-week matches, so the execution
+  deployments ran all weekend (~330 credits) and would have run on Thanksgiving, after the competition and into
+  December. All schedules now list explicit dates (execution/advisor Nov 23-25, research Nov 23-25 and 27). The shadow
+  no-memory research arm (about 230 credits per run) is paused. Cron has no year: archive every deployment after Nov 27.
+- **Token hygiene.** The PAT file ends in `\r`; an HTTP library traceback echoed the header into the operator's session
+  output (not logged by the desk, not sent anywhere). Reads now strip it and errors report the type only. Rotate the PAT.
+- **Research agent v7** (missed NVDA CEO-reinstatement 8-K over the weekend: it saw NVDA moving premarket but never
+  searched NVDA's own news). New Step 3a "movers check": search each large liquid premarket mover's own news, the
+  whole weekend/holiday window included (press releases, 8-K, board changes); never write "no fresh catalyst" for an
+  unsearched mover. It only finds catalysts; skeptic, confidence and risk rules are unchanged.
+- **Qoder ledger** (`app/qoder_ledger.py`, `trading-desk-qoder-ledger.timer`): every Qoder session upserted into
+  `agent_runs` (agent, role, status, times, credits, title, deployment, agent version). Never env vars, resources or
+  content. Token via systemd LoadCredential. `GET /api/qoder/runs`.
+- **Learning view** (`app/learning.py`, `GET /api/qoder/learning`): lessons linked to their recommendation, owner
+  decision and evidence, plus agent notes that cite memory. Dashboard page "Qoder Loop".
+- **Dream** (`app/dream.py`, `GET /api/dream`): nightly deterministic what-if replay from stored data only: exits vs
+  holding, regime-blocked DIP entries vs latest price (recorded from today), scout picks by confidence band, new
+  evidence per lesson. In the Advisor context and in `desk/dream.md`. **Desk Advisor v3** adds Step 3b "dream review":
+  notes with n; may propose revising/retiring a lesson only with >= 5 contradicting picks; never relaxes a limit.
+- **Execution report.** The broker reports `avg_price` 0 for an unfilled order; the desk now treats that as no price
+  instead of a 422 (the recurring error in the agent logs). A fill at price 0 is still rejected.
+- Not done on purpose: attaching the runbook skill to the live execution agent (the order path) three sessions before
+  the end; it is documented as the next step instead.
+- Tests: 9 new; 355 passed. `npx tsc -b` and `npm run build` pass.
