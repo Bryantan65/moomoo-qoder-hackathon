@@ -4,6 +4,7 @@ import OverviewPage from "./pages/Overview";
 import StrategiesPage from "./pages/Strategies";
 import IntelligencePage from "./pages/Intelligence";
 import AgentsPage from "./pages/Agents";
+import QoderLoopPage from "./pages/QoderLoop";
 import AdvisorPage from "./pages/Advisor";
 import RiskPage from "./pages/Risk";
 import ExecutionPage from "./pages/Execution";
@@ -14,10 +15,11 @@ const NAV = [
   { key: "strategies", index: "02", label: "Strategies" },
   { key: "intelligence", index: "03", label: "Market Intelligence" },
   { key: "agents", index: "04", label: "Agent Operations" },
-  { key: "advisor", index: "05", label: "Advisor" },
-  { key: "risk", index: "06", label: "Risk Center" },
-  { key: "execution", index: "07", label: "Execution Desk" },
-  { key: "journal", index: "08", label: "Trade Journal" },
+  { key: "qoder", index: "05", label: "Qoder Loop" },
+  { key: "advisor", index: "06", label: "Advisor" },
+  { key: "risk", index: "07", label: "Risk Center" },
+  { key: "execution", index: "08", label: "Execution Desk" },
+  { key: "journal", index: "09", label: "Trade Journal" },
 ];
 
 function readRoute(): string {
@@ -150,6 +152,8 @@ export default function App() {
         return <IntelligencePage />;
       case "agents":
         return <AgentsPage />;
+      case "qoder":
+        return <QoderLoopPage />;
       case "advisor":
         return <AdvisorPage />;
       case "risk":

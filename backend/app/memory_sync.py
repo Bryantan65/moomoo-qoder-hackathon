@@ -35,6 +35,7 @@ Agents must not edit them; edits are overwritten and reported to the owner.
 - stats.json: full per-strategy and per-symbol rollups (n < 30 = low sample)
 - scout_outcomes.json: every accepted scout pick vs what the stock did that session
 - lessons.md: lessons the owner approved (the only curated knowledge)
+- dream.md: nightly what-if replay (exits vs holding, regime-blocked entries, scout bands, evidence per lesson)
 """
 
 
@@ -67,7 +68,17 @@ def build_files(now: datetime | None = None) -> dict[str, str]:
         f"{PREFIX}/stats.json": json.dumps(stats, indent=1, default=str),
         f"{PREFIX}/scout_outcomes.json": json.dumps(memory.scout_outcomes(90), indent=1, default=str),
         f"{PREFIX}/lessons.md": lesson_md + "\n",
+        f"{PREFIX}/dream.md": _dream_md(now),
     }
+
+
+def _dream_md(now: datetime | None) -> str:
+    from . import dream
+
+    try:
+        return dream.markdown(dream.compute(now))
+    except Exception as exc:  # noqa: BLE001 - a failed replay must not block the memory sync
+        return f"# Desk dream\n\nUnavailable this run ({type(exc).__name__}).\n"
 
 
 def _state(key: str) -> str | None:

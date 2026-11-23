@@ -86,6 +86,9 @@ export const api = {
   executionHeartbeat: () =>
     request<ExecutionStatus["scheduler"]>("/execution/heartbeat", withControl({ method: "POST" })),
   agents: () => request<AgentsView>("/agents"),
+  qoderRuns: () => request<QoderRunsView>("/qoder/runs?recent=30"),
+  qoderLearning: () => request<QoderLearningView>("/qoder/learning"),
+  dream: () => request<DreamView>("/dream"),
   runIntelligence: () =>
     request<IntelligenceRunResult>("/agents/intelligence/run", {
       method: "POST",
@@ -952,4 +955,62 @@ export interface ImportResult {
   intraday_rows?: number;
   error?: string;
   coverage?: Coverage;
+}
+
+export interface QoderRun {
+  id: string;
+  agent: string;
+  agent_name: string | null;
+  agent_version: number | null;
+  role: string;
+  status: string;
+  started_at: string;
+  finished_at: string | null;
+  credits: number | null;
+  summary: string;
+  trigger: string | null;
+}
+
+export interface QoderRunsView {
+  source: string;
+  last_sync: { status: string; at: string; sessions?: number; error?: string } | null;
+  totals: { runs: number; credits: number; agents: number };
+  by_agent: { agent: string; role: string; runs: number; credits: number; scheduled: number; last_run: string | null }[];
+  by_day: { day: string; runs: number; credits: number }[];
+  recent: QoderRun[];
+}
+
+export interface QoderLesson {
+  id: number;
+  text: string;
+  approved_at: string;
+  active: number;
+  recommendation: {
+    id: number;
+    title: string;
+    kind: string;
+    received_at: string;
+    status: string;
+    decided_at: string | null;
+    decision_note: string | null;
+    evidence: { metric: string; value: string; n: number; source: string }[];
+  } | null;
+}
+
+export interface QoderLearningView {
+  lessons: QoderLesson[];
+  memory_citations: { role: string; session_date: string; lines: string[] }[];
+  decisions: { id: number; kind: string; title: string; status: string; received_at: string; decided_at: string | null; decision_note: string | null }[];
+}
+
+export interface DreamView {
+  as_of?: string;
+  status?: string;
+  error?: string;
+  exits?: { at: string; strategy: string; symbol: string; side: string; qty: number; exit_price: number; latest: number; holding_instead: number; kind: string }[];
+  exits_total_holding_instead?: number;
+  blocked?: { day: string; symbol: string; kind: string; sleeve: string; close: number; latest: number; move_pct: number; entry_instead: number }[];
+  blocked_total_entry_instead?: number;
+  scout_bands?: { by_confidence: { group: string; n: number; right_way: number; avg_signed_move_pct: number }[] };
+  lesson_evidence?: { lesson_id: number; text: string; approved: string; scored_picks_since: number; right_way_since: number; note: string }[];
 }

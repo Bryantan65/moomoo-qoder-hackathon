@@ -1,0 +1,12 @@
+[Unit]
+Description=Qoder run ledger: hourly on weekdays 09:15-18:15 ET, plus once a day at 18:45 ET
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 09..18:15:00 America/New_York
+OnCalendar=*-*-* 18:45:00 America/New_York
+AccuracySec=1min
+Persistent=false
+Unit=trading-desk-qoder-ledger.service
+
+[Install]
+WantedBy=timers.target
