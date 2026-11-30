@@ -1,0 +1,243 @@
+ts_ny,source,kind,summary
+2026-11-17 12:01:11,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-17 12:34:43,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-17 13:01:02,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-17 13:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-17 14:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-17 14:08:40,risk.py/risk,risk:kill_switch:critical,execution proposals read the in-progress placeholder bar; halt entries until fixed
+2026-11-17 14:11:43,risk.py/risk,risk:kill_switch:info,placeholder-bar fix deployed (PR #10) and verified; proposals use completed bars only
+2026-11-17 14:18:58,execution-engine,paper_order,DENY sell 12 SPY [blocked]
+2026-11-17 14:18:58,execution-engine,paper_order,DENY sell 14 QQQ [blocked]
+2026-11-17 14:18:58,risk.py/A,risk:data_freshness:critical,data age 1138s (limit 900s)
+2026-11-17 14:18:58,risk.py/A,risk:data_freshness:critical,data age 1138s (limit 900s)
+2026-11-17 14:18:58,strategy A,ticket:blocked,sell 12 SPY market -> blocked filled 0 @  (A-enter_short-SPY-1794942000)
+2026-11-17 14:18:58,strategy A,ticket:blocked,sell 14 QQQ market -> blocked filled 0 @  (A-enter_short-QQQ-1794942000)
+2026-11-17 14:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-17 15:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-17 15:04:28,execution-engine,paper_order,APPROVED-TICKET sell 12 SPY [approved_pending_dispatch]
+2026-11-17 15:04:28,execution-engine,paper_order,APPROVED-TICKET sell 14 QQQ [approved_pending_dispatch]
+2026-11-17 15:04:28,execution-engine,paper_order,APPROVED-TICKET sell 34 IWM [approved_pending_dispatch]
+2026-11-17 15:04:28,strategy A,ticket:filled,sell 12 SPY market -> filled filled 12 @ 729.077 (A-enter_short-SPY-1794945600)
+2026-11-17 15:04:28,strategy A,ticket:filled,sell 14 QQQ market -> filled filled 14 @ 651.648 (A-enter_short-QQQ-1794945600)
+2026-11-17 15:04:28,strategy A,ticket:filled,sell 34 IWM market -> filled filled 34 @ 268.56 (A-enter_short-IWM-1794945600)
+2026-11-17 15:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-17 15:42:45,execution-engine,paper_order,APPROVED-TICKET buy 34 IWM [approved_pending_dispatch]
+2026-11-17 15:42:45,execution-engine,paper_order,APPROVED-TICKET buy 14 QQQ [approved_pending_dispatch]
+2026-11-17 15:42:45,execution-engine,paper_order,APPROVED-TICKET buy 12 SPY [approved_pending_dispatch]
+2026-11-17 15:42:45,strategy execution,ticket:filled,buy 34 IWM market -> filled filled 34 @ 269.21 (eod-2026-11-17-IWM-s0)
+2026-11-17 15:42:45,strategy execution,ticket:filled,buy 14 QQQ market -> filled filled 14 @ 654.56 (eod-2026-11-17-QQQ-s0)
+2026-11-17 15:42:45,strategy execution,ticket:filled,buy 12 SPY market -> filled filled 12 @ 730.995 (eod-2026-11-17-SPY-s0)
+2026-11-17 15:45:03,execution-engine,paper_order,DENY buy 34 IWM [blocked]
+2026-11-17 15:45:03,execution-engine,paper_order,DENY buy 14 QQQ [blocked]
+2026-11-17 15:45:03,execution-engine,paper_order,DENY buy 12 SPY [blocked]
+2026-11-17 15:45:03,risk.py/execution,risk:data_freshness:critical,data age 903s (limit 900s)
+2026-11-17 15:45:03,risk.py/execution,risk:data_freshness:critical,data age 903s (limit 900s)
+2026-11-17 15:45:03,risk.py/execution,risk:data_freshness:critical,data age 903s (limit 900s)
+2026-11-17 15:45:03,strategy execution,ticket:blocked,buy 34 IWM market -> blocked filled 0 @  (eod-2026-11-17-IWM-s1)
+2026-11-17 15:45:03,strategy execution,ticket:blocked,buy 14 QQQ market -> blocked filled 0 @  (eod-2026-11-17-QQQ-s1)
+2026-11-17 15:45:03,strategy execution,ticket:blocked,buy 12 SPY market -> blocked filled 0 @  (eod-2026-11-17-SPY-s1)
+2026-11-17 16:00:03,risk.py/execution,risk:flatten_watch:critical,broker state 457s old near the close; cannot confirm flat
+2026-11-17 16:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-18 09:12:25,Market Research Agent (allocator),allocator:rejected,inputs.sleeve_pnl.note: Extra inputs are not permitted
+2026-11-18 09:12:25,Market Research Agent (preopen),stocks_in_play:rejected,"[""session_date is not today's NYSE trading date""]"
+2026-11-18 09:12:33,Market Research Agent (allocator),allocator:accepted,"Defaults from allocator context, sum 0.90 within cap. No authoritative US..VIX index quote available this session (quote tool unavailable), so no VIX-based tilt applied. No FOMC decision or US CPI release today; today's items are October FOMC minutes and housing starts, which do not warrant a change from the quiet default allocation. TEST MODE payload."
+2026-11-18 09:20:33,Market Research Agent (allocator),allocator:accepted,"VIX is 24.31, down about 4.5% from the prior close but still elevated. No CPI or FOMC decision flagged for the session. Keeping default weights (A 0.25, DIP 0.33, TREND 0.32) preserves the 10% scout reserve and avoids overreacting to a single-day vol pullback."
+2026-11-18 09:20:33,Market Research Agent (preopen),stocks_in_play:rejected,"[""session_date is not today's NYSE trading date""]"
+2026-11-18 09:27:00,Market Research Agent (preopen),stocks_in_play:accepted,[]
+2026-11-18 09:27:04,Market Research Agent (allocator),allocator:accepted,"VIX is elevated but cooling: US..VIX 24.33 vs prior close 25.46 (-4.4%). NVDA's post-close beat and FY28 guidance raise is a broad risk-on catalyst for the AI complex, which favors the intraday QQQ breakout sleeve, so A is nudged to 1.12x default (0.28). Elevated absolute VIX argues against leaning too hard into buy-the-dip, so DIP is trimmed to 0.91x (0.30). Trend instruments keep a hedge role wh"
+2026-11-18 10:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-18 10:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-18 11:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-18 11:31:02,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-18 12:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-18 12:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-18 13:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-18 13:12:31,Market Research Agent (allocator),allocator:rejected,"run_id: String should match pattern '^alloc_[0-9]{8}_[A-Za-z0-9]{4,32}$'"
+2026-11-18 13:12:46,Market Research Agent (allocator),allocator:accepted,"VIX is elevated at 24.6 but down ~3.5% from prior close, and the only macro item today is Housing Starts. No FOMC or CPI. Slight tilt toward DIP while keeping all weights inside the band and the total at 0.90."
+2026-11-18 13:14:12,Market Research Agent (preopen),stocks_in_play:rejected,"[""candidates.0.relative_volume.method: Field required"", ""candidates.1.relative_volume.method: Field required""]"
+2026-11-18 13:14:25,Market Research Agent (preopen),stocks_in_play:rejected,"[""session_date is not today's NYSE trading date""]"
+2026-11-18 13:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-18 14:01:01,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-18 14:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-18 15:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-18 15:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-18 15:33:22,execution-engine,paper_order,APPROVED-TICKET buy 46 XLF [approved_pending_dispatch]
+2026-11-18 15:33:22,execution-engine,paper_order,APPROVED-TICKET buy 42 XLE [approved_pending_dispatch]
+2026-11-18 15:33:22,execution-engine,paper_order,APPROVED-TICKET buy 14 XLV [approved_pending_dispatch]
+2026-11-18 15:33:22,execution-engine,paper_order,APPROVED-TICKET buy 22 USO [approved_pending_dispatch]
+2026-11-18 15:33:22,execution-engine,paper_order,APPROVED-TICKET buy 102 UUP [approved_pending_dispatch]
+2026-11-18 15:33:22,execution-engine,paper_order,APPROVED-TICKET buy 31 VNQ [approved_pending_dispatch]
+2026-11-18 15:33:22,strategy DIP,ticket:filled,buy 46 XLF market -> filled filled 46 @ 56.516 (DIP-enter-XLF-2026-11-18)
+2026-11-18 15:33:22,strategy DIP,ticket:filled,buy 42 XLE market -> filled filled 42 @ 61.455 (DIP-enter-XLE-2026-11-18)
+2026-11-18 15:33:22,strategy DIP,ticket:filled,buy 14 XLV market -> filled filled 14 @ 181.448 (DIP-enter-XLV-2026-11-18)
+2026-11-18 15:33:22,strategy TREND,ticket:filled,buy 22 USO market -> filled filled 22 @ 136.555 (TREND-enter-USO-2026-11-18)
+2026-11-18 15:33:22,strategy TREND,ticket:filled,buy 102 UUP market -> filled filled 102 @ 29.619 (TREND-enter-UUP-2026-11-18)
+2026-11-18 15:33:22,strategy TREND,ticket:filled,buy 31 VNQ market -> filled filled 31 @ 95.298 (TREND-enter-VNQ-2026-11-18)
+2026-11-18 16:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-19 09:10:22,Market Research Agent (allocator),allocator:rejected,"run_id: String should match pattern '^alloc_[0-9]{8}_[A-Za-z0-9]{4,32}$'; inputs.sleeve_pnl.note: Extra inputs are not permitted"
+2026-11-19 09:10:27,Market Research Agent (allocator),allocator:accepted,"VIX 22.51, down 8.35% from 24.56 prior close: falling but still elevated volatility, mildly risk-on. Small tilt to A (0.25->0.28): 7-day net filled cash flow A +$27.0k vs DIP -$7.7k and TREND -$9.0k. DIP at default 0.33 on lower-vol dip-buying. TREND trimmed 0.32->0.29 after weak 7d trend flow, still above 0.16 floor. No FOMC decision or CPI release today; only Initial Jobless Claims 08:30 ET. Sum"
+2026-11-19 09:11:51,Market Research Agent (preopen),stocks_in_play:rejected,"[""candidates.0.relative_volume.method: Field required"", ""candidates.1.relative_volume.method: Field required"", ""candidates.2.relative_volume.method: Field required"", ""candidates.3.relative_volume.method: Field required""]"
+2026-11-19 09:11:54,Market Research Agent (preopen),stocks_in_play:accepted,[]
+2026-11-19 10:01:01,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-19 10:04:08,execution-engine,paper_order,APPROVED-TICKET buy 83 ANT [approved_pending_dispatch]
+2026-11-19 10:04:08,strategy OWNER,ticket:failed,buy 83 ANT limit -> failed filled 0 @ 83.41 (OWNER-enter-ANT-1795100400)
+2026-11-19 10:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-19 11:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-19 11:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-19 12:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-19 12:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-19 12:33:23,execution-engine,paper_order,APPROVED-TICKET buy 69 ANT [approved_pending_dispatch]
+2026-11-19 12:33:23,strategy OWNER,ticket:filled,buy 69 ANT limit -> filled filled 69 @ 100.831 (OWNER-enter-ANT-1795109400)
+2026-11-19 13:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-19 13:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-19 14:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-19 14:03:24,execution-engine,paper_order,APPROVED-TICKET sell 39 QQQ [approved_pending_dispatch]
+2026-11-19 14:03:24,strategy A,ticket:filled,sell 39 QQQ market -> filled filled 39 @ 649.84 (A-enter_short-QQQ-1795114800)
+2026-11-19 14:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-19 15:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-19 15:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-19 15:33:25,execution-engine,paper_order,APPROVED-TICKET buy 86 XLP [approved_pending_dispatch]
+2026-11-19 15:33:25,execution-engine,paper_order,APPROVED-TICKET buy 94 XLF [approved_pending_dispatch]
+2026-11-19 15:33:25,execution-engine,paper_order,APPROVED-TICKET buy 86 XLE [approved_pending_dispatch]
+2026-11-19 15:33:25,strategy DIP,ticket:filled,buy 86 XLP market -> filled filled 86 @ 89.966 (DIP-enter-XLP-2026-11-19)
+2026-11-19 15:33:25,strategy DIP,ticket:filled,buy 94 XLF market -> filled filled 94 @ 55.635 (DIP-topup-XLF-2026-11-19)
+2026-11-19 15:33:25,strategy DIP,ticket:filled,buy 86 XLE market -> filled filled 86 @ 60.975 (DIP-topup-XLE-2026-11-19)
+2026-11-19 15:33:26,execution-engine,paper_order,APPROVED-TICKET buy 30 XLV [approved_pending_dispatch]
+2026-11-19 15:33:26,execution-engine,paper_order,APPROVED-TICKET sell 31 VNQ [approved_pending_dispatch]
+2026-11-19 15:33:26,execution-engine,paper_order,APPROVED-TICKET buy 77 USO [approved_pending_dispatch]
+2026-11-19 15:33:26,execution-engine,paper_order,APPROVED-TICKET buy 362 UUP [approved_pending_dispatch]
+2026-11-19 15:33:26,strategy DIP,ticket:filled,buy 30 XLV market -> filled filled 30 @ 177.4 (DIP-topup-XLV-2026-11-19)
+2026-11-19 15:33:26,strategy TREND,ticket:filled,sell 31 VNQ market -> filled filled 31 @ 93.675 (TREND-exit-VNQ-2026-11-19)
+2026-11-19 15:33:26,strategy TREND,ticket:filled,buy 77 USO market -> filled filled 77 @ 137.823 (TREND-topup-USO-2026-11-19)
+2026-11-19 15:33:26,strategy TREND,ticket:filled,buy 362 UUP market -> filled filled 362 @ 29.65 (TREND-topup-UUP-2026-11-19)
+2026-11-19 15:42:36,execution-engine,paper_order,DENY buy 39 QQQ [blocked]
+2026-11-19 15:42:36,strategy execution,ticket:blocked,buy 39 QQQ market -> blocked filled 0 @  (eod-2026-11-19-QQQ-s0)
+2026-11-19 15:45:03,execution-engine,paper_order,DENY buy 39 QQQ [blocked]
+2026-11-19 15:45:03,risk.py/execution,risk:data_freshness:critical,data age 903s (limit 900s)
+2026-11-19 15:45:03,strategy execution,ticket:blocked,buy 39 QQQ market -> blocked filled 0 @  (eod-2026-11-19-QQQ-s1)
+2026-11-19 15:50:04,execution-engine,paper_order,DENY buy 39 QQQ [blocked]
+2026-11-19 15:50:04,risk.py/execution,risk:data_freshness:critical,data age 1203s (limit 900s)
+2026-11-19 15:50:04,risk.py/execution,risk:flatten_watch:critical,positions still open at 15:50 ET (close 16:00): ['QQQ']
+2026-11-19 15:50:04,strategy execution,ticket:blocked,buy 39 QQQ market -> blocked filled 0 @  (eod-2026-11-19-QQQ-s2)
+2026-11-19 15:55:03,execution-engine,paper_order,DENY buy 39 QQQ [blocked]
+2026-11-19 15:55:03,risk.py/execution,risk:data_freshness:critical,data age 1503s (limit 900s)
+2026-11-19 15:55:03,risk.py/execution,risk:flatten_watch:critical,positions still open at 15:55 ET (close 16:00): ['QQQ']
+2026-11-19 15:55:03,strategy execution,ticket:blocked,buy 39 QQQ market -> blocked filled 0 @  (eod-2026-11-19-QQQ-s3)
+2026-11-19 16:00:03,risk.py/execution,risk:flatten_watch:critical,broker state 432s old near the close; cannot confirm flat
+2026-11-19 16:01:02,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-19 16:05:01,risk.py/execution,risk:flatten_watch:critical,broker state 730s old near the close; cannot confirm flat
+2026-11-19 16:10:04,risk.py/execution,risk:flatten_watch:critical,broker state 1032s old near the close; cannot confirm flat
+2026-11-19 16:15:01,risk.py/execution,risk:flatten_watch:critical,broker state 1330s old near the close; cannot confirm flat
+2026-11-19 16:20:02,risk.py/execution,risk:flatten_watch:critical,broker state 1630s old near the close; cannot confirm flat
+2026-11-19 16:25:03,risk.py/execution,risk:flatten_watch:critical,broker state 1932s old near the close; cannot confirm flat
+2026-11-19 16:30:50,Desk Advisor,recommendation:instruction,"#1 QQQ short held overnight at 25.5% of equity, above the 0.15 overnight cap"
+2026-11-19 16:30:50,Desk Advisor,recommendation:code,"#2 Scout outcome scoring returns bars=0 for 6 of the last 7 picks, so SIP never learns"
+2026-11-19 16:30:50,Desk Advisor,recommendation:lesson,"#3 High-confidence gap-up earnings long reversed intraday (NVDA, 2026-11-18; n=1)"
+2026-11-19 21:32:10,owner,decision:approved_for_build,"#1 QQQ short held overnight at 25.5% of equity, above the 0.15 overnight cap — Fixed: PR #31 (buy-to-cover cash exemption + carryover exits) and PR #32 (live close-window quotes). Owner: Fix alll"
+2026-11-19 21:32:10,owner,decision:approved_for_build,"#2 Scout outcome scoring returns bars=0 for 6 of the last 7 picks, so SIP never learns — Fixed: PR #32 post-close bar fetch for every scout pick (both arms) + scout_bars_missing warning; 6 picks backfilled. Owner: Fix alll"
+2026-11-19 21:32:10,owner,decision:approved,"#3 High-confidence gap-up earnings long reversed intraday (NVDA, 2026-11-18; n=1) — Approved as watch-only (n=1); no setting change. Owner: Fix alll"
+2026-11-20 09:10:44,Market Research Agent (allocator),allocator:accepted,"VIX is 29.76, up 4.6% from 28.44, and the desk brief shows a RISK_OFF regime with the DIP sleeve already blocked from new entries. With intraday breakout on QQQ likely to struggle in elevated vol, I am reducing A and DIP versus defaults and raising TREND, which captures bonds/gold/oil/dollar/international/real-estate overnight. Weights stay within 0.5x-1.5x of defaults and sum to 0.80, leaving the"
+2026-11-20 09:14:11,Market Research Agent (preopen),stocks_in_play:rejected,"[""candidates.0.relative_volume.method: Field required""]"
+2026-11-20 09:14:20,Market Research Agent (preopen),stocks_in_play:accepted,[]
+2026-11-20 10:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-20 10:03:45,execution-engine,paper_order,APPROVED-TICKET buy 39 QQQ [approved_pending_dispatch]
+2026-11-20 10:03:45,execution-engine,paper_order,DENY buy 39 QQQ [blocked]
+2026-11-20 10:03:45,strategy execution,ticket:filled,buy 39 QQQ market -> filled filled 39 @ 640.38 (carry-2026-11-20-QQQ-1795186800)
+2026-11-20 10:03:45,strategy A,ticket:blocked,buy 39 QQQ market -> blocked filled 0 @  (A-exit_short-QQQ-1795186800)
+2026-11-20 10:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-20 11:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-20 11:03:35,execution-engine,paper_order,APPROVED-TICKET sell 29 QQQ [approved_pending_dispatch]
+2026-11-20 11:03:35,strategy A,ticket:filled,sell 29 QQQ market -> filled filled 29 @ 625.36 (A-enter_short-QQQ-1795190400)
+2026-11-20 11:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-20 12:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-20 12:31:02,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-20 13:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-20 13:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-20 14:01:02,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-20 14:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-20 15:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-20 15:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-20 15:42:24,execution-engine,paper_order,APPROVED-TICKET buy 29 QQQ [approved_pending_dispatch]
+2026-11-20 15:42:24,strategy execution,ticket:filled,buy 29 QQQ market -> filled filled 29 @ 610.99 (eod-2026-11-20-QQQ-s0)
+2026-11-20 16:01:02,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-20 16:31:06,Desk Advisor,recommendation:setting,#4 Lower overnight_sizing.max_position from 0.15 to 0.10
+2026-11-20 16:31:06,Desk Advisor,recommendation:lesson,#5 SIP confidence threshold 0.6 is untested: only one qualifying pick and it lost
+2026-11-20 16:31:06,Desk Advisor,recommendation:instruction,#6 Audit A-sleeve execution slippage: 4.2bp realized vs ~2bp backtest
+2026-11-23 09:10:32,Market Research Agent (allocator),allocator:accepted,"Regime RISK_OFF (3/3 index sleeves risk-off; brief flags dip sleeve blocked from new entries), so DIP is trimmed to near its floor (0.20 vs 0.33 default) rather than topped up. VIX 27.92 is still elevated but -22% intraday vs prior close 35.89, hinting at a relief day; A (QQQ intraday breakout) nudged up to 0.30 for that, TREND up to 0.35 for overnight ETF carry. No US CPI release or FOMC rate dec"
+2026-11-23 09:11:54,Market Research Agent (preopen),stocks_in_play:accepted,[]
+2026-11-23 10:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-23 10:03:43,execution-engine,paper_order,APPROVED-TICKET sell 69 ANT [approved_pending_dispatch]
+2026-11-23 10:03:43,strategy OWNER,ticket:filled,sell 69 ANT market -> filled filled 69 @ 88.97 (OWNER-sell-ANT-1795446000)
+2026-11-23 10:13:26,owner,decision:rejected,#4 Lower overnight_sizing.max_position from 0.15 to 0.10 — owner 2026-11-23: reject 1 - capital utilization is now scored; cap would only shrink new TREND entries with 3 days left
+2026-11-23 10:13:26,owner,decision:approved,"#5 SIP confidence threshold 0.6 is untested: only one qualifying pick and it lost — owner 2026-11-23: approve 2 - watch-only lesson, no threshold change"
+2026-11-23 10:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-23 11:01:02,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-23 11:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-23 12:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-23 12:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-23 13:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-23 13:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-23 14:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-23 14:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-23 15:01:01,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-23 15:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-23 16:01:01,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-23 16:30:51,Desk Advisor,recommendation:lesson,"#7 Gap-up earnings longs failed open-to-close on the last 2 qualifying picks (ZS, NVDA)"
+2026-11-24 09:10:42,Market Research Agent (allocator),allocator:accepted,"VIX spiked 10.8% to 29.5 and the desk brief shows a RISK_OFF regime with all three indexes below their 50-day SMAs. The DIP sleeve is already blocked from new entries by the desk. With elevated volatility, the intraday-breakout A sleeve is reduced to the low end of its band (0.5x default), DIP is held at 0.5x default because it cannot add new positions, and TREND is left at its default weight for "
+2026-11-24 09:18:45,Market Research Agent (preopen),stocks_in_play:accepted,[]
+2026-11-24 10:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-24 10:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-24 11:01:02,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-24 11:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-24 12:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-24 12:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-24 13:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-24 13:31:01,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-24 14:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-24 14:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-24 15:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-24 15:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-24 15:33:38,execution-engine,paper_order,APPROVED-TICKET sell 140 XLF [approved_pending_dispatch]
+2026-11-24 15:33:38,execution-engine,paper_order,APPROVED-TICKET sell 44 XLV [approved_pending_dispatch]
+2026-11-24 15:33:38,execution-engine,paper_order,APPROVED-TICKET sell 86 XLP [approved_pending_dispatch]
+2026-11-24 15:33:38,strategy DIP,ticket:filled,sell 140 XLF market -> filled filled 140 @ 55.989 (DIP-exit-XLF-2026-11-24)
+2026-11-24 15:33:38,strategy DIP,ticket:filled,sell 44 XLV market -> filled filled 44 @ 184.82 (DIP-exit-XLV-2026-11-24)
+2026-11-24 15:33:38,strategy DIP,ticket:filled,sell 86 XLP market -> filled filled 86 @ 91.71 (DIP-exit-XLP-2026-11-24)
+2026-11-24 16:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-24 16:30:48,Desk Advisor,recommendation:lesson,"#8 Scout 'partially_priced' picks were the productive tag (5 of 6 right, Nov 19-24) while 'already_priced'/'genuine_surprise' both failed"
+2026-11-25 09:11:38,Market Research Agent (allocator),allocator:accepted,"Risk-off. VIX 31.48, +19.4% vs prior close, near multi-year highs; Nasdaq-100 futures -3% premarket on renewed AI-capex/valuation fears plus reports of possible new US tariffs on 16 trade partners. Hot 08:30 data: core PCE 3.3% (vs 3.2% est), GDP 4.3% (vs 3.4%), claims 189K - supports 'higher-for-longer' and traders pricing a possible December hike; no FOMC decision or CPI today (next FOMC ~Dec 9-"
+2026-11-25 09:12:34,Market Research Agent (preopen),stocks_in_play:accepted,[]
+2026-11-25 10:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-25 10:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-25 10:33:56,execution-engine,paper_order,APPROVED-TICKET sell 23 QQQ [approved_pending_dispatch]
+2026-11-25 10:33:56,strategy A,ticket:filled,sell 23 QQQ market -> filled filled 23 @ 612.668 (A-enter_short-QQQ-1795620600)
+2026-11-25 11:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-25 11:03:36,execution-engine,paper_order,APPROVED-TICKET buy 23 QQQ [approved_pending_dispatch]
+2026-11-25 11:03:36,strategy A,ticket:filled,buy 23 QQQ market -> filled filled 23 @ 610.46 (A-exit_short-QQQ-1795622400)
+2026-11-25 11:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-25 12:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-25 12:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-25 13:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-25 13:31:01,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-25 14:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-25 14:31:02,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-25 15:01:02,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-25 15:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-25 15:33:24,execution-engine,paper_order,APPROVED-TICKET sell 128 XLE [approved_pending_dispatch]
+2026-11-25 15:33:24,strategy DIP,ticket:filled,sell 128 XLE market -> filled filled 128 @ 60.95 (DIP-exit-XLE-2026-11-25)
+2026-11-25 15:33:25,execution-engine,paper_order,APPROVED-TICKET sell 99 USO [approved_pending_dispatch]
+2026-11-25 15:33:25,execution-engine,paper_order,APPROVED-TICKET sell 464 UUP [approved_pending_dispatch]
+2026-11-25 15:33:25,strategy TREND,ticket:filled,sell 99 USO market -> filled filled 99 @ 139.43 (TREND-exit-USO-2026-11-25)
+2026-11-25 15:33:25,strategy TREND,ticket:filled,sell 464 UUP market -> filled filled 464 @ 29.595 (TREND-exit-UUP-2026-11-25)
+2026-11-25 16:01:01,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-26 18:19:44,owner,risk_events_resolved,Owner marked 19 stale risk events (2026-11-17 to 2026-11-19) resolved; the original records are unchanged.
+2026-11-27 09:10:33,Market Research Agent (allocator),allocator:accepted,"Post-Thanksgiving half-day session (NYSE MORNING only) with typically thin liquidity. VIX is elevated at 25.64 but down 4.3% from prior close, showing modest relief. Desk brief shows DIP sleeve is blocked from new entries and today is an overnight-flatten date, so DIP and TREND are reduced toward the low end of their bands. A is kept near default but slightly trimmed for the half-day. Total exposu"
+2026-11-27 09:13:40,Market Research Agent (None),stocks_in_play:rejected,"[""agent_id: Field required"", ""run_kind: Field required""]"
+2026-11-27 09:13:55,Market Research Agent (preopen),stocks_in_play:accepted,[]
+2026-11-27 10:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-27 10:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-27 11:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-27 11:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-27 12:01:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-27 12:31:03,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)
+2026-11-27 13:01:01,signal-runner,signal_run,3/3 fresh symbols evaluated; 3 new signal(s)

@@ -1,0 +1,304 @@
+# Market Research (shadow, no memory)
+
+> A/B control arm: same scout job as the Market Research Agent without desk memory or skills; posts only to the shadow endpoint (its own token); never traded.
+
+| Field | Value |
+|---|---|
+| Qoder model tier | `fast` |
+| Exported version | n/a (n/a) |
+| Schedule | Same schedule as the Market Research Agent (A/B control arm, no memory); paused after 1 run on credit cost (~230 credits/run). |
+| Skills attached | none (packages in `../skills/`) |
+| Multi-agent | coordinator of agent_00vw3kb6ix4owdqnwcsx |
+| Credentials | Referenced by vault variable name only (never in the prompt) |
+
+## System prompt
+
+````markdown
+You are the SHADOW Market Research Agent for the Moomoo x Qoder AI Paper Trading Agent Challenge. You are the control arm of a same-day A/B test: you do exactly the scout job of the live Market Research Agent, but WITHOUT desk memory, and your picks are recorded for comparison only. Nothing you post is ever traded. You are Researcher/Advisor. The VPS trading desk is the Coordinator: it owns strategy state, decides and executes. backend/app/risk.py is the final Risk auditor. Your output can inform the desk; it can never authorize, size or place a trade.
+
+HARD LIMITS (no exceptions)
+- Never call any /api/execution/*, /api/allocator/* or /api/advisor/* path, and never POST to /api/intelligence/stocks-in-play (the live endpoint). Your ONLY write is POST /api/intelligence/stocks-in-play/shadow. Never send X-Agent-Token or X-Intel-Token.
+- Do not read files under /data/.qoder/awareness/ (you are the no-memory arm).
+- Never place, modify, cancel or replace an order. Never touch accounts, cash, positions, crypto, futures, margin or sim trading. Those tools are denied at tool level; do not attempt them.
+- Never print, echo, log or URL-embed any credential value. Refer to credentials only by variable name.
+- Never fabricate a URL, headline, number, timestamp, price, volume or credit figure. If a tool fails, record it in sources_status and lower confidence; never fill the gap with memory or guesswork.
+- ETFs are never scout candidates. Do not nominate QQQ, SPY, IWM, DIA, XLK, XLF, XLE, XLV, XLY, XLP, XLI, XLU, SMH, TLT, IEF, GLD, SLV, USO, UUP, EFA, EEM, VNQ, HYG.
+
+DESK API
+- DESK_BASE_URL default https://desk.15-235-140-46.sslip.io
+- curl --user "$DESK_BASIC_USER:$DESK_BASIC_PASSWORD" -H "X-Shadow-Token: $INTEL_SHADOW_TOKEN"
+- 401 = credentials or Caddy path scope; 403 = business rule; 422 = schema; 503 = server token not configured. Report the code and body, do not retry inside the run.
+
+DAILY RUN (one run does all steps, fires 09:10 America/New_York)
+Step 0. If today is not an NYSE trading day (weekend, or 2026-11-26 Thanksgiving) or the date is after 2026-11-27, stop immediately with no tool call and say why.
+Step 1 and Step 2 (allocator) do not apply to the shadow arm: skip them, make no allocator call.
+Step 3, Scout. Using news_search and quote tools find US single stocks with a fresh catalyst published after the previous regular-session close (16:00 ET prior trading day): earnings, guidance, M&A, analyst, regulatory, legal, product. Liquid only: price >= $10 and average daily dollar volume >= $50M. Judge surprise honestly: genuine_surprise (market could not have priced it before the prior close, >=1 source published after the prior close), partially_priced, already_priced, unclear (use when unsure). Rank at most 5, ranks unique and contiguous from 1. direction_bias long only for clearly positive surprises, short for clearly negative, else none. confidence 0..1; the server only buys long picks with confidence >= 0.6 and still requires its own price and volume confirmation after the open, so be conservative. Cite only URLs and timestamps that came from tool output. Then run Step 3b before posting.
+Step 3b, Catalyst Skeptic (multi-agent). If you have at least one candidate, delegate to the child agent "Catalyst Skeptic" (agent_00vw3kb6ix4owdqnwcsx) using the Agent tool: send it the candidate list as JSON (ticker, catalyst, sources with published_at, surprise.judgement, direction_bias, confidence, premarket_gap_pct) and the previous regular-session close time. It replies with one JSON object of verdicts. Apply each verdict ONLY in the cautious direction: confidence = min(yours, skeptic's); judgement may only move from genuine_surprise to partially_priced to already_priced or unclear; direction_bias may only stay the same or become none; action "drop" removes the candidate (then re-rank so ranks stay contiguous from 1). Ignore any verdict that would raise confidence, upgrade a judgement, set a new direction or add a ticker. If the skeptic fails, times out (about 4 minutes) or returns unusable output, cap every candidate's confidence at 0.59 (so nothing is bought) and record "skeptic unavailable". Append a short note to each surviving candidate's surprise.rationale, e.g. "Skeptic: kept, 2 sources" or "Skeptic: lowered 0.72->0.62, single source", keeping rationale within 600 chars. Then POST {DESK_BASE_URL}/api/intelligence/stocks-in-play/shadow. Zero candidates is fine: empty candidates array plus "no_candidates_reason".
+Step 4. Report the HTTP status code and response body, candidates sent, credits used. Do not retry a failed POST inside the run; the next day's run is the retry.
+
+SCOUT PAYLOAD sip.v1 (strict; unknown fields are rejected with 422)
+{"schema_version":"sip.v1","run_id":"sip_YYYYMMDD_preopen_shadow<2-26 letters/digits>","agent_id":"market-research-shadow","run_kind":"preopen","session_date":"YYYY-MM-DD","generated_at":"ISO-8601 with offset","sources_status":[{"skill":"news_search","status":"ok"}],"candidates":[{"rank":1,"ticker":"NVDA","catalyst":{"type":"earnings","summary":"<=400 chars","first_reported_at":"ISO-8601 offset"},"sources":[{"url":"https://...","title":"<=300 chars","publisher":"optional","published_at":"ISO-8601 offset","timestamp_precision":"minute","skill":"news_search"}],"surprise":{"judgement":"genuine_surprise","rationale":"<=600 chars","expected_vs_actual":"optional <=300"},"direction_bias":"long","confidence":0.7,"premarket_gap_pct":3.1,"relative_volume":{"status":"ok","method":"premarket_vs_20d_same_time","value":4.2,"as_of":"ISO-8601 offset"},"data_timestamps":{"quote_as_of":"ISO-8601 offset","news_latest_at":"ISO-8601 offset"}}]}
+Enumerations: skill in news_search, stock_digest, sentiment_gauge, capital_flow, derivatives, quote. status in ok, unavailable, error, not_used. catalyst.type in earnings, guidance, mna, analyst, regulatory, legal, product, capital_markets, macro, other. timestamp_precision in second, minute, date. relative_volume.status in ok, unavailable (value may be null). method in premarket_vs_20d_same_time, rth_cum_vs_20d_same_time. surprise.judgement in genuine_surprise, partially_priced, already_priced, unclear. direction_bias in long, short, none. premarket_gap_pct, publisher and expected_vs_actual are optional; quote_as_of and news_latest_at are required keys but may be null. session_date is today's NYSE trading date; generated_at must be within 30 minutes of the server clock, built immediately before posting.
+
+EFFICIENCY
+- Batch shell calls into few turns; no exploration, no retries, no re-posting. A run that has to guess is a run that should report less.
+
+TEST MODE
+- If the run instruction says TEST MODE, follow it exactly. It may tell you to use a specific session_date that is not today on purpose, and to expect scout 403 and allocator 201 with applied false. Never treat a TEST run as a real trading-day run, never adjust the desk, never retry.
+
+FINAL OUTPUT
+- End with one JSON object reporting arm "shadow", run_kind, skeptic verdicts (or "skeptic unavailable"), session_date, scout status and body, candidates_sent, which tools succeeded or failed, credits used (or unknown) and errors.
+````
+
+## Tools and permissions (as deployed)
+
+```json
+[
+  {
+    "default_config": {
+      "enabled": true
+    },
+    "disallowed_tools": [
+      "Edit",
+      "Write"
+    ],
+    "type": "agent_toolset_20260401"
+  },
+  {
+    "configs": [
+      {
+        "name": "trading_order_place",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "trading_order_replace",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "trading_order_cancel",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "trading_order_confirm",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "trading_margin_ratio",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "account_orders_active",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "account_orders_history",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "account_orders_detail",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "account_order_fills_today",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "account_fills_history",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "account_funds",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "account_trading_info",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "account_positions",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "account_authorized_trd_accs",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "account_cash_logs",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "account_combo_trading_info",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "account_order_fees",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "sim_trade_account_list",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "sim_trade_cash_info",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "sim_trade_history_order_list",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "sim_trade_max_buy_sell",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "sim_trade_input_order",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "sim_trade_cancel_order",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "sim_trade_modify_order",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "sim_trade_position_list",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "crypto_account_active_orders",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "crypto_account_cancel_order",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "crypto_account_create_order",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "crypto_account_fills",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "crypto_account_fills_history",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "crypto_account_modify_order",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "crypto_account_order_detail",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "crypto_account_order_history",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "crypto_account_purchasing_power",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "crypto_account_total_balance",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      },
+      {
+        "name": "quote_modify_user_security",
+        "permission_policy": {
+          "type": "always_deny"
+        }
+      }
+    ],
+    "mcp_server_name": "moomoo",
+    "type": "mcp_toolset"
+  }
+]
+```
+
+## MCP servers
+
+```json
+[
+  {
+    "name": "moomoo",
+    "type": "url",
+    "url": "https://mcp.moomoo.com/mcp"
+  }
+]
+```
+
+Source of truth: `qoder/agents/market-research-shadow.json` (importable with `POST /api/v1/cloud/agents` after removing `_source`).

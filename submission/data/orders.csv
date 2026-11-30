@@ -1,0 +1,45 @@
+created_ny,strategy,symbol,side,qty,order_type,limit_price,status,filled_qty,avg_fill_price,reference_price,idempotency,claimed_by,error,broker_order_id
+2026-11-17 14:18:58,A,SPY,sell,12.0,market,,blocked,0.0,,,A-enter_short-SPY-1794942000,,data_freshness: data age 1138s (limit 900s),
+2026-11-17 14:18:58,A,QQQ,sell,14.0,market,,blocked,0.0,,,A-enter_short-QQQ-1794942000,,data_freshness: data age 1138s (limit 900s),
+2026-11-17 15:04:28,A,SPY,sell,12.0,market,,filled,12.0,729.077,,A-enter_short-SPY-1794945600,pea-20261117-150329,,3327616
+2026-11-17 15:04:28,A,QQQ,sell,14.0,market,,filled,14.0,651.648,,A-enter_short-QQQ-1794945600,pea-20261117-150329,,3327617
+2026-11-17 15:04:28,A,IWM,sell,34.0,market,,filled,34.0,268.56,,A-enter_short-IWM-1794945600,pea-20261117-150329,,3327618
+2026-11-17 15:42:45,A,IWM,buy,34.0,market,,filled,34.0,269.21,,eod-2026-11-17-IWM-s0,pea-run-20261117-204241,,3327708
+2026-11-17 15:42:45,A,QQQ,buy,14.0,market,,filled,14.0,654.56,,eod-2026-11-17-QQQ-s0,pea-run-20261117-204241,,3327709
+2026-11-17 15:42:45,A,SPY,buy,12.0,market,,filled,12.0,730.995,,eod-2026-11-17-SPY-s0,pea-run-20261117-204241,,3327710
+2026-11-17 15:45:03,A,IWM,buy,34.0,market,,blocked,0.0,,,eod-2026-11-17-IWM-s1,,data_freshness: data age 903s (limit 900s),
+2026-11-17 15:45:03,A,QQQ,buy,14.0,market,,blocked,0.0,,,eod-2026-11-17-QQQ-s1,,data_freshness: data age 903s (limit 900s),
+2026-11-17 15:45:03,A,SPY,buy,12.0,market,,blocked,0.0,,,eod-2026-11-17-SPY-s1,,data_freshness: data age 903s (limit 900s),
+2026-11-18 15:33:22,DIP,XLF,buy,46.0,market,,filled,46.0,56.516,56.475,DIP-enter-XLF-2026-11-18,pea-20261118T203318Z-31040,,3329961
+2026-11-18 15:33:22,DIP,XLE,buy,42.0,market,,filled,42.0,61.455,61.315,DIP-enter-XLE-2026-11-18,pea-20261118T203318Z-31040,,3329962
+2026-11-18 15:33:22,DIP,XLV,buy,14.0,market,,filled,14.0,181.448,181.485,DIP-enter-XLV-2026-11-18,pea-20261118T203318Z-31040,,3329963
+2026-11-18 15:33:22,TREND,USO,buy,22.0,market,,filled,22.0,136.555,136.42,TREND-enter-USO-2026-11-18,pea-20261118T203318Z-31040,,3329964
+2026-11-18 15:33:22,TREND,UUP,buy,102.0,market,,filled,102.0,29.619,29.615,TREND-enter-UUP-2026-11-18,pea-20261118T203318Z-31040,,3329965
+2026-11-18 15:33:22,TREND,VNQ,buy,31.0,market,,filled,31.0,95.298,95.3675,TREND-enter-VNQ-2026-11-18,pea-20261118T203318Z-31040,,3329966
+2026-11-19 10:04:08,OWNER,ANT,buy,83.0,limit,83.41,failed,0.0,83.41,83.0,OWNER-enter-ANT-1795100400,pea-20261119T150411-3ea6,,
+2026-11-19 12:33:23,OWNER,ANT,buy,69.0,limit,101.37,filled,69.0,100.831,100.8619,OWNER-enter-ANT-1795109400,run_20261119_173327_283,,3332441
+2026-11-19 14:03:24,A,QQQ,sell,39.0,market,,filled,39.0,649.84,649.73,A-enter_short-QQQ-1795114800,pea-20261119T190304Z-196,,3332611
+2026-11-19 15:33:25,DIP,XLP,buy,86.0,market,,filled,86.0,89.966,89.965,DIP-enter-XLP-2026-11-19,pea-20261119T203328Z,,3332747
+2026-11-19 15:33:25,DIP,XLF,buy,94.0,market,,filled,94.0,55.635,55.625,DIP-topup-XLF-2026-11-19,pea-20261119T203328Z,,3332748
+2026-11-19 15:33:25,DIP,XLE,buy,86.0,market,,filled,86.0,60.975,60.925,DIP-topup-XLE-2026-11-19,pea-20261119T203328Z,,3332749
+2026-11-19 15:33:26,DIP,XLV,buy,30.0,market,,filled,30.0,177.4,177.345,DIP-topup-XLV-2026-11-19,pea-20261119T203328Z,,3332750
+2026-11-19 15:33:26,TREND,VNQ,sell,31.0,market,,filled,31.0,93.675,93.7501,TREND-exit-VNQ-2026-11-19,pea-20261119T203328Z,,3332746
+2026-11-19 15:33:26,TREND,USO,buy,77.0,market,,filled,77.0,137.823,137.8,TREND-topup-USO-2026-11-19,pea-20261119T203328Z,,3332751
+2026-11-19 15:33:26,TREND,UUP,buy,362.0,market,,filled,362.0,29.65,29.6451,TREND-topup-UUP-2026-11-19,pea-20261119T203328Z,,3332752
+2026-11-19 15:42:36,A,QQQ,buy,39.0,market,,blocked,0.0,,645.7,eod-2026-11-19-QQQ-s0,,buying_power: buy cost 25434.26 vs cash 19257.885,
+2026-11-19 15:45:03,A,QQQ,buy,39.0,market,,blocked,0.0,,645.7,eod-2026-11-19-QQQ-s1,,data_freshness: data age 903s (limit 900s); buying_power: buy cost 25434.26 vs cash 19257.885,
+2026-11-19 15:50:04,A,QQQ,buy,39.0,market,,blocked,0.0,,645.7,eod-2026-11-19-QQQ-s2,,data_freshness: data age 1203s (limit 900s); buying_power: buy cost 25434.26 vs cash 19301.565,
+2026-11-19 15:55:03,A,QQQ,buy,39.0,market,,blocked,0.0,,645.7,eod-2026-11-19-QQQ-s3,,data_freshness: data age 1503s (limit 900s); buying_power: buy cost 25434.26 vs cash 19223.565,
+2026-11-20 10:03:45,A,QQQ,buy,39.0,market,,filled,39.0,640.38,641.61,carry-2026-11-20-QQQ-1795186800,pea-20261120T150347+0000,,3334750
+2026-11-20 10:03:45,A,QQQ,buy,39.0,market,,blocked,0.0,,641.61,A-exit_short-QQQ-1795186800,,symbol_ticket_open: QQQ: open ticket(s) carry-2026-11-20-QQQ-1795186800 must resolve first,
+2026-11-20 11:03:35,A,QQQ,sell,29.0,market,,filled,29.0,625.36,628.8,A-enter_short-QQQ-1795190400,pea-20261120-160307-812,,3335249
+2026-11-20 15:42:24,A,QQQ,buy,29.0,market,,filled,29.0,610.99,612.03,eod-2026-11-20-QQQ-s0,pea-20261120T204224Z-285,,3336161
+2026-11-23 10:03:43,OWNER,ANT,sell,69.0,market,,filled,69.0,88.97,89.2457,OWNER-sell-ANT-1795446000,pea-20261123-150346,,3338063
+2026-11-24 15:33:38,DIP,XLF,sell,140.0,market,,filled,140.0,55.989,55.985,DIP-exit-XLF-2026-11-24,pea-20261124T203309Z-193,,3340746
+2026-11-24 15:33:38,DIP,XLV,sell,44.0,market,,filled,44.0,184.82,184.9,DIP-exit-XLV-2026-11-24,pea-20261124T203309Z-193,,3340747
+2026-11-24 15:33:38,DIP,XLP,sell,86.0,market,,filled,86.0,91.71,91.725,DIP-exit-XLP-2026-11-24,pea-20261124T203309Z-193,,3340748
+2026-11-25 10:33:56,A,QQQ,sell,23.0,market,,filled,23.0,612.668,610.5,A-enter_short-QQQ-1795620600,pea-20261125-153404-257,,3342113
+2026-11-25 11:03:36,A,QQQ,buy,23.0,market,,filled,23.0,610.46,610.41,A-exit_short-QQQ-1795622400,pea-20261125T1603Z-13b358a0,,3342225
+2026-11-25 15:33:24,DIP,XLE,sell,128.0,market,,filled,128.0,60.95,60.985,DIP-exit-XLE-2026-11-25,pea-2026-11-25T1533-865,,3342909
+2026-11-25 15:33:25,TREND,USO,sell,99.0,market,,filled,99.0,139.43,139.5854,TREND-exit-USO-2026-11-25,pea-2026-11-25T1533-865,,3342910
+2026-11-25 15:33:25,TREND,UUP,sell,464.0,market,,filled,464.0,29.595,29.6033,TREND-exit-UUP-2026-11-25,pea-2026-11-25T1533-865,,3342911

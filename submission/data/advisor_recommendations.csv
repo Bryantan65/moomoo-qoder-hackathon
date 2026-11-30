@@ -1,0 +1,9 @@
+id,received_at,kind,title,status,decided_at,decision_note
+1,2026-11-19T16:30:50.316758-05:00,instruction,"QQQ short held overnight at 25.5% of equity, above the 0.15 overnight cap",approved_for_build,2026-11-19T21:32:10.882205-05:00,Fixed: PR #31 (buy-to-cover cash exemption + carryover exits) and PR #32 (live close-window quotes). Owner: Fix alll
+2,2026-11-19T16:30:50.386000-05:00,code,"Scout outcome scoring returns bars=0 for 6 of the last 7 picks, so SIP never learns",approved_for_build,2026-11-19T21:32:10.902404-05:00,Fixed: PR #32 post-close bar fetch for every scout pick (both arms) + scout_bars_missing warning; 6 picks backfilled. Owner: Fix alll
+3,2026-11-19T16:30:50.454735-05:00,lesson,"High-confidence gap-up earnings long reversed intraday (NVDA, 2026-11-18; n=1)",approved,2026-11-19T21:32:10.919430-05:00,Approved as watch-only (n=1); no setting change. Owner: Fix alll
+4,2026-11-20T16:31:06.401367-05:00,setting,Lower overnight_sizing.max_position from 0.15 to 0.10,rejected,2026-11-23T10:13:26.852360-05:00,owner 2026-11-23: reject 1 - capital utilization is now scored; cap would only shrink new TREND entries with 3 days left
+5,2026-11-20T16:31:06.446279-05:00,lesson,SIP confidence threshold 0.6 is untested: only one qualifying pick and it lost,approved,2026-11-23T10:13:26.827302-05:00,"owner 2026-11-23: approve 2 - watch-only lesson, no threshold change"
+6,2026-11-20T16:31:06.472246-05:00,instruction,Audit A-sleeve execution slippage: 4.2bp realized vs ~2bp backtest,pending,,
+7,2026-11-23T16:30:51.530458-05:00,lesson,"Gap-up earnings longs failed open-to-close on the last 2 qualifying picks (ZS, NVDA)",pending,,
+8,2026-11-24T16:30:48.340228-05:00,lesson,"Scout 'partially_priced' picks were the productive tag (5 of 6 right, Nov 19-24) while 'already_priced'/'genuine_surprise' both failed",pending,,
