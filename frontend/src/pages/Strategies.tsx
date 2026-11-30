@@ -383,7 +383,7 @@ export default function Strategies({ navigate }: { navigate: (route: string) => 
                     <Row label="Bar" value={snapshot.ts ? tsDateTime(snapshot.ts) : "—"} />
                   </div>
                   <Notice>
-                    Snapshot derived from stored 30-minute bars. It is a monitoring aid — order routing stays disabled.
+                    Snapshot derived from stored 30-minute bars. It is a monitoring aid, not an order.
                   </Notice>
                 </>
               ) : snapshot?.status === "warming_up" ? (

@@ -55,7 +55,7 @@ export default function Agents() {
           <h1>Agent Operations</h1>
           <p>
             Two operational roles. The Market Intelligence Agent is read-only cloud and local; the Paper Execution Agent verifies
-            tickets and reports fills, with order submission disabled until separately authorized. The deterministic risk engine
+            approved tickets, places them on the paper account and reports fills (Nov 17–27, 2026). The deterministic risk engine
             remains the only approval authority.
           </p>
         </div>
@@ -97,8 +97,9 @@ export default function Agents() {
           <Row label="Cloud schedule" value={<span className="small">{String(data?.scheduling.cloud_schedule_state ?? "prepared_disabled")} · {String(data?.scheduling.competition_grid_runs ?? "—")} runs in competition window · {String(data?.scheduling.measured_credits_per_run ?? "—")} credits/run measured</span>} />
           <Row label="Pull automation" value={<span className="small">{String(data?.scheduling.local_pull_automation ?? "unknown")}</span>} />
           <p className="small muted" style={{ lineHeight: 1.65 }}>{String(data?.scheduling.note ?? "")}</p>
-          <Notice tone="warn">
-            No recurring paid deployment has been created. That step requires explicit approval and a separate cost decision.
+          <Notice>
+            The owner-approved Qoder cron deployments ran Nov 17–27, 2026 and were archived after the final close. Every session is
+            on the Qoder Loop page.
           </Notice>
         </Card>
       </div>
@@ -185,7 +186,7 @@ export default function Agents() {
             )}
             <Notice>
               Proposals are not tickets. The next step is the deterministic risk engine; the execution engine only creates tickets
-              behind a control token, and delivery is disabled.
+              behind a control token.
             </Notice>
           </>
         ) : (
@@ -247,7 +248,7 @@ export default function Agents() {
           </div>
           <div className="band-cell">
             <span>Execution component</span>
-            <strong>Disabled</strong>
+            <strong>Paper only · approved tickets</strong>
           </div>
         </div>
         <Notice>

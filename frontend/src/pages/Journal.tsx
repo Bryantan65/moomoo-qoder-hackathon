@@ -44,7 +44,7 @@ export default function Journal() {
 
       <Notice tone="warn">
         {data?.note ??
-          "Backtest trades are simulated research output. The competition paper account has placed no orders: execution routing is disabled pending explicit authorization."}
+          "Backtest trades are simulated research output, kept separate from the competition paper account."}
       </Notice>
 
       <div className="seg" style={{ alignSelf: "flex-start" }}>
@@ -218,7 +218,7 @@ export default function Journal() {
             </>
           ) : (
             <Empty title="No paper orders">
-              The competition account has placed zero orders. Delivery stays disabled until you explicitly authorize it.
+              No paper orders recorded.
             </Empty>
           )
         )}

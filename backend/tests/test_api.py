@@ -98,3 +98,23 @@ def test_missing_equity_reason_names_the_actual_sync_outcome():
     assert "funds unavailable" in _account_reason([], {"error": "funds: permission denied", "snapshot": "skipped"})
     assert "skipped the funds snapshot" in _account_reason([], {"error": None, "snapshot": "skipped"})
     assert "returned no account funds" in _account_reason([], {"error": None, "snapshot": "ok"})
+
+
+def test_health_caches_the_cli_auth_call_and_drops_the_client_name(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app import main
+
+    calls = []
+
+    def fake():
+        calls.append(1)
+        return {"token": {"status": "logged in", "client_name": "my-laptop"}}
+
+    monkeypatch.setattr(moomoo, "auth_status", fake)
+    with TestClient(main.app) as c:
+        first = c.get("/api/health").json()
+        second = c.get("/api/health").json()
+    assert len(calls) == 1
+    assert first["moomoo_cli"]["logged_in"] and second["moomoo_cli"]["logged_in"]
+    assert "client_name" not in first["moomoo_cli"]["raw"]["token"]
