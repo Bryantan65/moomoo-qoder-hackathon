@@ -6,6 +6,8 @@ Moomoo x Qoder AI Paper Trading Agent Challenge, 17 to 27 November 2026. Paper a
 (daily EOD NLV, no risk-free rate). Max drawdown **-0.66%** (EOD) / -0.86% (intraday). SPY -1.4%, QQQ -1.8% and
 NVDA -4.1% over the same window.
 
+**Live dashboard (read-only, no login):** https://desk.15-235-140-46.sslip.io
+
 ## The idea in one paragraph
 
 LLM agents are good at reading news, coordinating and explaining; they are bad at being reliably cautious with money.
@@ -57,7 +59,7 @@ Qoder usage over the competition: **161 agent sessions, 2,948 credits** (`data/q
 The agent package is the Markdown in `agents/` plus `skills/`; the server the agents call is this repository.
 
 1. **Desk server.** Python 3.12. `cd backend && pip install -r requirements.txt && python -m pytest tests -q`
-   (355 tests). Production runs natively under systemd behind Caddy: `deploy/native/README.md`, units in
+   (356 tests). Production runs natively under systemd behind Caddy: `deploy/native/README.md`, units in
    `deploy/native/systemd/`, environment from `deploy/native/desk.env.example`. Put your own **paper** account id in
    `config/trading.json`. The moomoo CLI on the server is quote-only; orders go only through the Qoder agent.
 2. **Qoder vault.** Create a vault with `DESK_BASIC_USER`, `DESK_BASIC_PASSWORD`, `INTEL_AGENT_TOKEN`,

@@ -30,7 +30,7 @@ of what worked, what failed and why.
    play, never triggered). One line each on why (from `STRATEGY.md`).
 7. **Risk limits.** The hard-limits table from `RISK_LIMITS.md` (2% daily loss, 15% drawdown halt, <40% per symbol,
    ≤100% gross, no leverage, 900 s data freshness, end-of-day flatten) + "10 tickets blocked, 0 overruled".
-   Screenshot: crop the hard-limits section of `screenshots/07-risk.png` only (see warnings below).
+   Screenshot: `screenshots/07-risk.png` (execution gate + hard-limits section).
 8. **Trades and fills.** P&L by strategy: A +$750.56 (6 trades), DIP +$405.47 (7), TREND +$114.32 (5) = system
    +$1,270.35; OWNER ANT -$818.41. 35 broker fills, 20 round trips. Point to `data/fills.csv`,
    `data/round_trips.csv`, `data/decision_log.csv` (242 decisions). Screenshot: `screenshots/08-execution.png`
@@ -46,20 +46,15 @@ of what worked, what failed and why.
     lessons from memory. Nightly dream: exits replayed as "what if we had held". Screenshot:
     `screenshots/05-qoder.png` (learning-loop section).
 12. **Reuse and close.** Everything is exported: agent prompts as Markdown (`agents/`), skills, deploy guide,
-    355 tests. "The system made +$1,270; the one human override cost -$818. Trust the process, gate the human."
+    356 tests. "The system made +$1,270; the one human override cost -$818. Trust the process, gate the human."
     Footer: "Built with Claude Code; runs autonomously on Qoder Cloud Agents."
 
-## Screenshot warnings (important)
+## Screenshots
 
-Some dashboard pages still show labels written before live paper trading began. Do **not** show these areas:
-- `07-risk.png`: "DRY RUN", "Routing code NOT IMPLEMENTED", "No paper order can leave this desk" (crop to the
-  hard-limits table only).
-- `01-overview.png` / `hero-overview.png`: "DRY-RUN EXECUTION", "Order routing DISABLED" (crop to the equity curve
-  and account numbers, or skip).
-- `04-agents.png`: "No recurring paid deployment has been created", "Execution component: Disabled" (skip).
-- `09-journal.png`: "delivery remains disabled" banner (skip).
-- `02-strategies.png` and `03-intelligence.png` are mostly empty (skip).
-Best images: `hero-qoder.png`, `05-qoder.png`, `08-execution.png`, `06-advisor.png` (per-strategy outcomes table).
+All screenshots show the final, corrected dashboard and can be used as they are. Skip `02-strategies.png` and
+`03-intelligence.png` (mostly empty). Best images: `hero-overview.png`, `hero-qoder.png`, `05-qoder.png`,
+`07-risk.png` (execution gate + hard limits), `08-execution.png`, `06-advisor.png` (per-strategy outcomes table).
+Live, read-only dashboard for judges: https://desk.15-235-140-46.sslip.io
 
 ## Demo video: 90 seconds, screen captures + narration
 
