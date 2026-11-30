@@ -102,7 +102,7 @@ export default function Overview({ navigate }: { navigate: (route: string) => vo
         </div>
         <div className="row">
           <Badge tone={data?.kill_switch ? "red" : "green"}>{data?.kill_switch ? "Kill switch on" : "Kill switch clear"}</Badge>
-          <Badge tone="blue">Dry-run execution</Badge>
+          <Badge tone="blue">Paper trading ended Nov 27</Badge>
         </div>
       </header>
 
@@ -235,7 +235,7 @@ export default function Overview({ navigate }: { navigate: (route: string) => vo
           />
           <Row label="Latest bar" value={health?.latest_bar ? relative(health.latest_bar) : "none ingested"} />
           <Row label="Execution mode" value={<span className="mono">{health?.execution.mode ?? "dry_run"}</span>} />
-          <Row label="Order routing" value={<Badge tone="gray">disabled</Badge>} />
+          <Row label="Order routing" value={<span className="small">risk-approved tickets → Qoder Execution Agent (paper)</span>} />
           <div style={{ marginTop: 14 }}>
             {dataReady ? (
               <Notice>The pipeline has bar data. Backtests can run from the Strategies page.</Notice>

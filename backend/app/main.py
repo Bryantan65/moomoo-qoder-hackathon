@@ -364,14 +364,34 @@ def _latest_bar_clocks(conn: Any, now_ts: int) -> dict[str, dict[str, str | None
     return out
 
 
+_AUTH_TTL_SECONDS = 60.0
+_auth_cache: dict[str, Any] = {"fn": None, "at": 0.0, "value": None}
+
+
+def _cli_auth_status() -> tuple[dict, str | None]:
+    """moomoo CLI auth status, cached for a minute: /api/health is public and must not spawn a CLI per request.
+
+    The device/client name is dropped from the public payload."""
+    import time
+
+    fn = moomoo.auth_status
+    now = time.monotonic()
+    if _auth_cache["fn"] is not fn or _auth_cache["value"] is None or now - _auth_cache["at"] > _AUTH_TTL_SECONDS:
+        try:
+            value: tuple[dict, str | None] = (fn(), None)
+        except Exception as exc:  # CLI missing or unauthenticated must not take down the API
+            value = ({"token": {"status": "unavailable"}}, str(exc)[:500])
+        _auth_cache.update(fn=fn, at=now, value=value)
+    auth, error = _auth_cache["value"]
+    token = auth.get("token") if isinstance(auth.get("token"), dict) else None
+    if token is not None:
+        auth = {**auth, "token": {k: v for k, v in token.items() if k != "client_name"}}
+    return auth, error
+
+
 @app.get("/api/health")
 def health() -> dict:
-    try:
-        auth = moomoo.auth_status()
-        cli_error = None
-    except Exception as exc:  # CLI missing or unauthenticated must not take down the API
-        auth = {"token": {"status": "unavailable"}}
-        cli_error = str(exc)[:500]
+    auth, cli_error = _cli_auth_status()
     coverage = [market_data.coverage(s, tf) for s in settings.universe for tf in ("1d", "30m")]
     now_ts = int(datetime.now(timezone.utc).timestamp())
     with session() as conn:
@@ -425,7 +445,9 @@ def config() -> dict:
             "delivery_enabled": settings.delivery_enabled,
             "routing_implemented": False,
             "control_token_configured": bool(settings.control_token),
-            "note": "The gated engine records and evaluates orders; no component posts to a broker while delivery is disabled.",
+            "note": ("Orders leave the desk only as risk-approved tickets that the Qoder Paper Execution Agent places with "
+                     "moomoo sim_trade (paper). This server has no broker routing code by design. Trading ran 2026-11-17 to "
+                     "2026-11-27; all agent deployments were archived after the final close."),
         },
         "universe": list(settings.universe),
         "risk_limits": risk.LIMITS,
@@ -1271,7 +1293,8 @@ def journal(limit: int = 100) -> dict:
     if broker["orders"]:
         note = (
             f"{len(broker['orders'])} broker-confirmed supervised order(s) are listed under Broker trades. "
-            f"The automated execution engine has routed {len(orders)} order(s); delivery remains disabled."
+            f"The desk issued {len(orders)} ticket(s); every order was a risk-approved ticket placed by the Qoder Paper "
+            "Execution Agent (paper only, 2026-11-17 to 2026-11-27)."
         )
     elif orders:
         note = "Paper orders listed here are competition paper records only; none were routed to live trading."
@@ -1335,16 +1358,15 @@ def agents() -> dict:
             "cloud_trigger": "5-field cron + IANA timezone; no documented minimum cadence",
             "concurrency": "max_concurrent_runs=1; an overlapping trigger is recorded as skipped",
             "local_qoder_cron_min_seconds": 60,
-            "cloud_schedule_state": "prepared_disabled",
+            "cloud_schedule_state": "archived_after_competition",
             "prepared_plans": cloud_schedule.prepared_plans(),
             "competition_grid_runs": len(cloud_schedule.run_grid()),
             "measured_credits_per_run": 17.51,
             "local_pull_automation": "paused (manual) pending approval; 14 local agent runs/day when enabled",
             "note": (
-                "No paid cloud schedule exists and none has been requested for activation. The 30-minute cloud "
-                "schedule is prepared as holiday/early-close-aware cron lines (max_concurrent_runs=1, "
-                "max_attempts=1, stop after 2026-11-27) in docs/cloud-schedule.md; it needs approval before "
-                "activation. The local pull automation that ingested cloud runs is disabled pending a cost decision."
+                "Seven owner-approved Qoder cron deployments ran the desk from 2026-11-17 to 2026-11-27: execution every "
+                "30 minutes plus close windows, pre-open research, after-close advisor. All were archived after the "
+                "final close. Every session and its credits are on the Qoder Loop page."
             ),
         },
     }

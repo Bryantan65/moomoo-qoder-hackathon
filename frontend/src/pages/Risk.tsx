@@ -78,7 +78,7 @@ export default function Risk() {
           <h1>Risk Center</h1>
           <p>
             The LLM never decides risk. Every order intent passes this deterministic engine, which denies on stale data, loss limits,
-            concentration, leverage, duplicates or a closed execution gate. Routing is currently disabled.
+            concentration, leverage, duplicates or a closed execution gate. Only tickets it approves can be placed.
           </p>
         </div>
         {data && <Badge tone={data.kill_switch ? "red" : "green"}>{data.kill_switch ? "KILL SWITCH ON" : "Kill switch clear"}</Badge>}
@@ -88,16 +88,17 @@ export default function Risk() {
 
       <div className="grid grid-2-1" style={{ alignItems: "start" }}>
         <div className="grid grid-2">
-          <Card title="Execution gate" action={<Badge tone={data?.execution_gate.allow_order_submission ? "red" : "green"}>dry run</Badge>}>
+          <Card title="Execution gate" action={<Badge tone={data?.execution_gate.allow_order_submission ? "amber" : "gray"}>{data?.execution_gate.allow_order_submission ? "paper armed" : "closed"}</Badge>}>
             <Row label="Mode" value={<span className="mono">{data?.execution_gate.mode ?? "dry_run"}</span>} />
             <Row label="Order submission" value={<Badge tone={data?.execution_gate.allow_order_submission ? "red" : "green"}>{data?.execution_gate.allow_order_submission ? "enabled" : "disabled"}</Badge>} />
             <Row label="Human approval" value={data?.execution_gate.human_approval_required ? "required" : "not required"} />
             <Row
-              label="Routing code"
-              value={<Badge tone="gray">not implemented</Badge>}
+              label="Routing"
+              value={<span className="small">Qoder Paper Execution Agent · approved tickets only</span>}
             />
-            <Notice tone="warn">
-              No paper order can leave this desk until routing is implemented, reviewed, and explicitly authorized.
+            <Notice>
+              Orders leave only as tickets this engine approved, claimed by the Qoder Paper Execution Agent and placed with moomoo
+              sim_trade (paper). Real-money order tools are denied by Qoder tool policy. Trading ran Nov 17–27, 2026.
             </Notice>
           </Card>
 
