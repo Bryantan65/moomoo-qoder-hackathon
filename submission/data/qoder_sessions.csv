@@ -1,0 +1,162 @@
+started_sgt,agent_name,agent_version,role,trigger,status,credits,summary,id
+2026-11-17 20:56:53,Market Intelligence Agent,3,intelligence,manual,idle,17.51,MIA premarket pipeline demo 2026-11-17,sess_00vrr5fjbmm0wzpauje1
+2026-11-17 23:06:09,Market Intelligence Agent,3,intelligence,manual,idle,1.5,MIA 2026-11-17 10:05 ET live validation,sess_00vs2okdz4pa8i387g8p
+2026-11-18 02:30:36,Paper Execution Agent,4,execution,manual,idle,0.62,PEA dry-run 1,sess_00vskx4oeat4x3rvnl4v
+2026-11-18 02:31:02,Paper Execution Agent,4,execution,manual,idle,11.64,PEA dry-run 2,sess_00vskyiwfaps1i3chury
+2026-11-18 02:32:22,Paper Execution Agent,4,execution,manual,idle,10.27,PEA dry-run 3,sess_00vsl2tzmw16oe0mmc7m
+2026-11-18 02:40:43,Paper Execution Agent,4,execution,manual,idle,0.18,Reachability probe - PR #5 point 5 (2026-11-18),sess_00vsltmnkp0qp0jt9w0h
+2026-11-18 02:53:03,Paper Execution Agent,4,execution,manual,idle,0.17,Reachability probe after credential rotation (2026-11-18),sess_00vsmx89rg2kgwue5kq4
+2026-11-18 03:04:21,Paper Execution Agent,5,execution,manual,idle,31.47,PEA live cycle 2026-11-18,sess_00vsnxj1g58u8oy5f09n
+2026-11-18 03:17:59,Paper Execution Agent,6,execution,manual,idle,32.25,PEA manual live cycle,sess_00vsp5b5h7sapdabb1pn
+2026-11-18 03:33:00,Paper Execution Agent,6,execution,scheduled,idle,1.1,Paper Execution - regular entries (:03/:33),sess_00vsqhjjsprls9fvmxct
+2026-11-18 04:03:00,Paper Execution Agent,6,execution,scheduled,idle,47.45,Paper Execution - regular entries (:03/:33),sess_00vst5vuo9x4w5ifqabb
+2026-11-18 04:33:00,Paper Execution Agent,6,execution,scheduled,idle,23.34,Paper Execution - regular entries (:03/:33),sess_00vsvu85tto1skj5lhmn
+2026-11-18 04:42:00,Paper Execution Agent,6,execution,scheduled,idle,39.8,Paper Execution - regular close window (15:42-15:52),sess_00vswn4ozmzggpjv1tm4
+2026-11-18 04:47:00,Paper Execution Agent,6,execution,scheduled,idle,36.57,Paper Execution - regular close window (15:42-15:52),sess_00vsx36qw87i8dnkakr2
+2026-11-18 04:52:00,Paper Execution Agent,6,execution,scheduled,idle,13.61,Paper Execution - regular close window (15:42-15:52),sess_00vsxj92uwg74ki3gh4f
+2026-11-18 22:02:25,Market Research Agent,2,research,manual,idle,1.7,"Market Research - TEST mode, prior session date",sess_00vvhgadymyv4a8ueujh
+2026-11-18 22:11:13,Market Research Agent,4,research,manual,idle,1.18,"Market Research - TEST mode, intel vault, prior session date",sess_00vvi8kkr6p6o7714k2o
+2026-11-18 22:19:51,Market Research Agent,4,research,manual,idle,15.32,"Market Research - TEST v2, intel vault + moomoo OAuth, prior session date",sess_00vvj09y95yps1wngwab
+2026-11-18 22:25:55,Market Research Agent,4,research,scheduled,idle,2.02,Market Research - preopen scout + allocator (Nov 2026),sess_00vvjjr9avcowj26sgjf
+2026-11-18 23:03:00,Paper Execution Agent,6,execution,scheduled,idle,0.96,Paper Execution - regular entries (:03/:33),sess_00vvmuutw1n9chfym0k5
+2026-11-18 23:33:00,Paper Execution Agent,7,execution,scheduled,idle,28.8,Paper Execution - regular entries (:03/:33),sess_00vvpj74u3p4wzccq9jc
+2026-11-19 00:03:00,Paper Execution Agent,8,execution,scheduled,idle,1.15,Paper Execution - regular entries (:03/:33),sess_00vvs7jfx5jpchsxojsz
+2026-11-19 00:33:00,Paper Execution Agent,8,execution,scheduled,idle,19.48,Paper Execution - regular entries (:03/:33),sess_00vvuvvra6znk0o46kys
+2026-11-19 01:03:00,Paper Execution Agent,8,execution,scheduled,idle,16.85,Paper Execution - regular entries (:03/:33),sess_00vvxk81bsd1c1uegz4y
+2026-11-19 01:33:00,Paper Execution Agent,8,execution,scheduled,idle,0.5,Paper Execution - regular entries (:03/:33),sess_00vw08kjp1jwgfsxaygn
+2026-11-19 02:03:00,Paper Execution Agent,8,execution,scheduled,idle,0.55,Paper Execution - regular entries (:03/:33),sess_00vw2wwwq0k5cc6779if
+2026-11-19 02:11:05,Market Research Agent,5,research,manual,idle,102.85,"TEST v5 Catalyst Skeptic (previous-date, cannot trade)",sess_00vw3mv6waku81smrsbe
+2026-11-19 02:33:00,Paper Execution Agent,8,execution,scheduled,idle,0.49,Paper Execution - regular entries (:03/:33),sess_00vw5l9743f9clzjd3o6
+2026-11-19 03:03:00,Paper Execution Agent,8,execution,scheduled,idle,35.63,Paper Execution - regular entries (:03/:33),sess_00vw89lfwqmf4a82xkh2
+2026-11-19 03:33:00,Paper Execution Agent,8,execution,scheduled,idle,0.43,Paper Execution - regular entries (:03/:33),sess_00vwaxxpybzswyo0lv6w
+2026-11-19 04:03:00,Paper Execution Agent,8,execution,scheduled,idle,17.86,Paper Execution - regular entries (:03/:33),sess_00vwdma3qrvuok6it0tg
+2026-11-19 04:33:00,Paper Execution Agent,8,execution,scheduled,idle,1.18,Paper Execution - regular entries (:03/:33),sess_00vwgamd8e2gw6ewtes1
+2026-11-19 04:42:00,Paper Execution Agent,8,execution,scheduled,idle,0.7,Paper Execution - regular close window (15:42-15:52),sess_00vwh3iz63281ix5v4xk
+2026-11-19 04:47:01,Paper Execution Agent,8,execution,scheduled,idle,25.86,Paper Execution - regular close window (15:42-15:52),sess_00vwhjn6a1b0gia1vbs4
+2026-11-19 04:52:01,Paper Execution Agent,8,execution,scheduled,idle,0.6,Paper Execution - regular close window (15:42-15:52),sess_00vwhzojk4kcg3oqp9av
+2026-11-19 22:10:01,Market Research Agent,5,research,scheduled,idle,4.37,Market Research - preopen scout + allocator (Nov 2026),sess_00vz2l3lkgwe8bwe0tsx
+2026-11-19 23:03:00,Paper Execution Agent,8,execution,scheduled,idle,45.88,Paper Execution - regular entries (:03/:33),sess_00vz7b9kzs934ipjat3m
+2026-11-19 23:33:00,Paper Execution Agent,8,execution,scheduled,idle,18.63,Paper Execution - regular entries (:03/:33),sess_00vz9zlwctp1c9ana7o7
+2026-11-20 00:03:00,Paper Execution Agent,8,execution,scheduled,idle,0.59,Paper Execution - regular entries (:03/:33),sess_00vzcny73e1vkmyqla88
+2026-11-20 00:33:00,Paper Execution Agent,8,execution,scheduled,idle,0.45,Paper Execution - regular entries (:03/:33),sess_00vzfcahyy7eophfxpye
+2026-11-20 01:03:00,Paper Execution Agent,8,execution,scheduled,idle,25.4,Paper Execution - regular entries (:03/:33),sess_00vzi0mt6zuo05lwi6q2
+2026-11-20 01:33:00,Paper Execution Agent,8,execution,scheduled,idle,24.3,Paper Execution - regular entries (:03/:33),sess_00vzkoz4u0w0086tquq1
+2026-11-20 02:03:00,Paper Execution Agent,8,execution,scheduled,idle,17.94,Paper Execution - regular entries (:03/:33),sess_00vzndbf83r40740lq8h
+2026-11-20 02:33:00,Paper Execution Agent,8,execution,scheduled,idle,0.47,Paper Execution - regular entries (:03/:33),sess_00vzq1npooikgnbtwn1p
+2026-11-20 03:03:00,Paper Execution Agent,8,execution,scheduled,idle,1.0,Paper Execution - regular entries (:03/:33),sess_00vzsq00rqd4wepa65dp
+2026-11-20 03:33:00,Paper Execution Agent,8,execution,scheduled,idle,28.2,Paper Execution - regular entries (:03/:33),sess_00vzvecbfstmohzkl4tz
+2026-11-20 04:03:00,Paper Execution Agent,8,execution,scheduled,idle,0.48,Paper Execution - regular entries (:03/:33),sess_00vzy2omgcruomj1wq18
+2026-11-20 04:33:00,Paper Execution Agent,8,execution,scheduled,idle,1.09,Paper Execution - regular entries (:03/:33),sess_00w00r0xgwq2oias0ue6
+2026-11-20 04:42:00,Paper Execution Agent,8,execution,scheduled,idle,0.85,Paper Execution - regular close window (15:42-15:52),sess_00w01jxh1p62obnf6e2w
+2026-11-20 04:47:00,Paper Execution Agent,8,execution,scheduled,idle,1.01,Paper Execution - regular close window (15:42-15:52),sess_00w0200n97vgga6go6bn
+2026-11-20 04:52:00,Paper Execution Agent,8,execution,scheduled,idle,17.36,Paper Execution - regular close window (15:42-15:52),sess_00w02g2m1dk3kbiq6hox
+2026-11-20 05:30:02,Desk Advisor,2,advisor,scheduled,idle,1.6,Desk Advisor - after-close review (Nov 2026),sess_00w05u5rykn40b2pem08
+2026-11-20 22:10:01,Market Research Agent,6,research,scheduled,idle,157.37,Market Research - preopen scout + allocator (Nov 2026),sess_00w2n1irituyovp5dnuc
+2026-11-20 22:10:01,"Market Research (shadow, no memory)",1,research_shadow,scheduled,idle,230.65,Market Research SHADOW - no-memory A/B arm (Nov 2026),sess_00w2n1jpsfpq8emyq7oa
+2026-11-20 23:03:00,Paper Execution Agent,8,execution,scheduled,idle,41.62,Paper Execution - regular entries (:03/:33),sess_00w2rro7ghhq8dl9jgnm
+2026-11-20 23:33:00,Paper Execution Agent,8,execution,scheduled,idle,1.03,Paper Execution - regular entries (:03/:33),sess_00w2ug0kcgpa8mle5j2i
+2026-11-21 00:03:00,Paper Execution Agent,8,execution,scheduled,idle,35.2,Paper Execution - regular entries (:03/:33),sess_00w2x4cuy19fkfvo2zaq
+2026-11-21 00:33:00,Paper Execution Agent,8,execution,scheduled,idle,18.21,Paper Execution - regular entries (:03/:33),sess_00w2zsp4fng1swrzm5m3
+2026-11-21 01:03:00,Paper Execution Agent,8,execution,scheduled,idle,0.53,Paper Execution - regular entries (:03/:33),sess_00w32h1g56dq8ib1rrt3
+2026-11-21 01:33:00,Paper Execution Agent,8,execution,scheduled,idle,25.44,Paper Execution - regular entries (:03/:33),sess_00w355draq4n4lziyz1o
+2026-11-21 02:03:00,Paper Execution Agent,8,execution,scheduled,idle,34.75,Paper Execution - regular entries (:03/:33),sess_00w37tq1hbapsno165h3
+2026-11-21 02:33:00,Paper Execution Agent,8,execution,scheduled,idle,0.55,Paper Execution - regular entries (:03/:33),sess_00w3ai2dbu134s3o05t7
+2026-11-21 03:03:00,Paper Execution Agent,8,execution,scheduled,idle,25.09,Paper Execution - regular entries (:03/:33),sess_00w3d6eqhsu0w11wg9iu
+2026-11-21 03:33:00,Paper Execution Agent,8,execution,scheduled,idle,20.59,Paper Execution - regular entries (:03/:33),sess_00w3fur22bz0gs32spl3
+2026-11-21 04:03:00,Paper Execution Agent,8,execution,scheduled,idle,0.52,Paper Execution - regular entries (:03/:33),sess_00w3ij39m0zy8s1jgwkv
+2026-11-21 04:33:00,Paper Execution Agent,8,execution,scheduled,idle,28.01,Paper Execution - regular entries (:03/:33),sess_00w3l7flbjxmo10tp5gb
+2026-11-21 04:42:00,Paper Execution Agent,8,execution,scheduled,idle,0.75,Paper Execution - regular close window (15:42-15:52),sess_00w3m0c2jftvkpvitkud
+2026-11-21 04:47:00,Paper Execution Agent,8,execution,scheduled,idle,26.49,Paper Execution - regular close window (15:42-15:52),sess_00w3mgewqw5xc55xmiwe
+2026-11-21 04:52:00,Paper Execution Agent,8,execution,scheduled,idle,0.52,Paper Execution - regular close window (15:42-15:52),sess_00w3mwguu4yyo4q2r0hu
+2026-11-21 05:30:02,Desk Advisor,2,advisor,scheduled,idle,23.51,Desk Advisor - after-close review (Nov 2026),sess_00w3qalqzaarkol5ka2h
+2026-11-21 23:03:01,Paper Execution Agent,8,execution,scheduled,idle,22.58,Paper Execution - regular entries (:03/:33),sess_00w6c849xlqtc06cdtf8
+2026-11-21 23:33:01,Paper Execution Agent,8,execution,scheduled,idle,0.47,Paper Execution - regular entries (:03/:33),sess_00w6ewgkt5wcg2occa05
+2026-11-22 00:03:01,Paper Execution Agent,8,execution,scheduled,idle,0.51,Paper Execution - regular entries (:03/:33),sess_00w6hksvr7y80oxi54td
+2026-11-22 00:33:01,Paper Execution Agent,8,execution,scheduled,idle,23.22,Paper Execution - regular entries (:03/:33),sess_00w6k9571rhts3nb813h
+2026-11-22 01:03:01,Paper Execution Agent,8,execution,scheduled,idle,17.03,Paper Execution - regular entries (:03/:33),sess_00w6mxhi4tce9wtb9ozf
+2026-11-22 01:33:01,Paper Execution Agent,8,execution,scheduled,idle,0.55,Paper Execution - regular entries (:03/:33),sess_00w6plttad3b4v0vv2d9
+2026-11-22 02:03:01,Paper Execution Agent,8,execution,scheduled,idle,0.55,Paper Execution - regular entries (:03/:33),sess_00w6sa640xg5dv0k2ijf
+2026-11-22 02:33:01,Paper Execution Agent,8,execution,scheduled,idle,0.46,Paper Execution - regular entries (:03/:33),sess_00w6uyif1hedcwnf7m02
+2026-11-22 03:03:01,Paper Execution Agent,8,execution,scheduled,idle,35.92,Paper Execution - regular entries (:03/:33),sess_00w6xmuqoifpcopm2a1x
+2026-11-22 03:33:01,Paper Execution Agent,8,execution,scheduled,idle,25.98,Paper Execution - regular entries (:03/:33),sess_00w70b715375svoc5lmh
+2026-11-22 04:03:01,Paper Execution Agent,8,execution,scheduled,idle,17.29,Paper Execution - regular entries (:03/:33),sess_00w72zjcfmqrl2poapwd
+2026-11-22 04:33:01,Paper Execution Agent,8,execution,scheduled,idle,0.45,Paper Execution - regular entries (:03/:33),sess_00w75nvnso6ps3k9ha7s
+2026-11-22 04:42:01,Paper Execution Agent,8,execution,scheduled,idle,26.46,Paper Execution - regular close window (15:42-15:52),sess_00w76gs6yh8n4w8x28rx
+2026-11-22 04:47:01,Paper Execution Agent,8,execution,scheduled,idle,0.57,Paper Execution - regular close window (15:42-15:52),sess_00w76wvo71ji84c4ciic
+2026-11-22 04:52:01,Paper Execution Agent,8,execution,scheduled,idle,22.8,Paper Execution - regular close window (15:42-15:52),sess_00w77cw8h91c1d8iv8dr
+2026-11-22 23:03:00,Paper Execution Agent,8,execution,scheduled,idle,0.5,Paper Execution - regular entries (:03/:33),sess_00w9woi77h6v6w6z6fl3
+2026-11-22 23:33:00,Paper Execution Agent,8,execution,scheduled,idle,0.59,Paper Execution - regular entries (:03/:33),sess_00w9zcuj9hm9sh1hv07h
+2026-11-23 00:03:00,Paper Execution Agent,8,execution,scheduled,idle,0.62,Paper Execution - regular entries (:03/:33),sess_00wa216vxz4sgu6i354w
+2026-11-23 00:33:00,Paper Execution Agent,8,execution,scheduled,idle,0.49,Paper Execution - regular entries (:03/:33),sess_00wa4pj4vm4n4frgrwx1
+2026-11-23 01:03:00,Paper Execution Agent,8,execution,scheduled,idle,31.71,Paper Execution - regular entries (:03/:33),sess_00wa7dvg8nklct0gnuem
+2026-11-23 01:33:00,Paper Execution Agent,8,execution,scheduled,idle,21.79,Paper Execution - regular entries (:03/:33),sess_00waa27pxrg8wvtu2a3u
+2026-11-23 02:03:00,Paper Execution Agent,8,execution,scheduled,idle,0.56,Paper Execution - regular entries (:03/:33),sess_00wacqk2jr2f4v3xeqz7
+2026-11-23 02:33:00,Paper Execution Agent,8,execution,scheduled,idle,30.48,Paper Execution - regular entries (:03/:33),sess_00wafewe4a7eo1tlreeg
+2026-11-23 03:03:00,Paper Execution Agent,8,execution,scheduled,idle,14.54,Paper Execution - regular entries (:03/:33),sess_00wai38pysxs05rauyg9
+2026-11-23 03:33:00,Paper Execution Agent,8,execution,scheduled,idle,0.54,Paper Execution - regular entries (:03/:33),sess_00wakrl1ltz40zw09y31
+2026-11-23 04:03:00,Paper Execution Agent,8,execution,scheduled,idle,0.54,Paper Execution - regular entries (:03/:33),sess_00wanfx9s035s7m04zg2
+2026-11-23 04:33:00,Paper Execution Agent,8,execution,scheduled,idle,0.41,Paper Execution - regular entries (:03/:33),sess_00waq49k8kum9r1s051l
+2026-11-23 04:42:00,Paper Execution Agent,8,execution,scheduled,idle,15.06,Paper Execution - regular close window (15:42-15:52),sess_00waqx64ica2phbqfcrx
+2026-11-23 04:47:01,Paper Execution Agent,8,execution,scheduled,idle,0.48,Paper Execution - regular close window (15:42-15:52),sess_00warda109zi8yueo9ip
+2026-11-23 04:52:00,Paper Execution Agent,8,execution,scheduled,idle,16.31,Paper Execution - regular close window (15:42-15:52),sess_00warta6ild6o4n3cdc8
+2026-11-23 22:10:01,Market Research Agent,6,research,scheduled,idle,4.17,Market Research - preopen scout + allocator (Nov 2026),sess_00wdceryboe0wft1br26
+2026-11-23 23:03:00,Paper Execution Agent,8,execution,scheduled,idle,32.15,Paper Execution - regular entries (:03/:33),sess_00wdh4wve3mrldh8wwnj
+2026-11-23 23:33:00,Paper Execution Agent,8,execution,scheduled,idle,0.51,Paper Execution - regular entries (:03/:33),sess_00wdjt978md4wig8wm35
+2026-11-24 00:03:00,Paper Execution Agent,8,execution,scheduled,idle,0.5,Paper Execution - regular entries (:03/:33),sess_00wdmhlkjkyrkn8t7kqn
+2026-11-24 00:33:00,Paper Execution Agent,8,execution,scheduled,idle,20.39,Paper Execution - regular entries (:03/:33),sess_00wdp5xz5zmyom32933b
+2026-11-24 01:03:00,Paper Execution Agent,8,execution,scheduled,idle,0.66,Paper Execution - regular entries (:03/:33),sess_00wdrua598sn574oqhnq
+2026-11-24 01:33:00,Paper Execution Agent,8,execution,scheduled,idle,25.04,Paper Execution - regular entries (:03/:33),sess_00wduimf5udc0mtr2u2h
+2026-11-24 02:03:00,Paper Execution Agent,8,execution,scheduled,idle,0.63,Paper Execution - regular entries (:03/:33),sess_00wdx6yqivta8u0d22tw
+2026-11-24 02:33:00,Paper Execution Agent,8,execution,scheduled,idle,0.58,Paper Execution - regular entries (:03/:33),sess_00wdzvb1by2gwdinsct7
+2026-11-24 03:03:00,Paper Execution Agent,8,execution,scheduled,idle,21.0,Paper Execution - regular entries (:03/:33),sess_00we2jncjzpq8j8emvp7
+2026-11-24 03:33:00,Paper Execution Agent,8,execution,scheduled,idle,0.62,Paper Execution - regular entries (:03/:33),sess_00we57znak2khazvkw70
+2026-11-24 04:03:00,Paper Execution Agent,8,execution,scheduled,idle,18.22,Paper Execution - regular entries (:03/:33),sess_00we7wbyilpttugrtxgt
+2026-11-24 04:33:00,Paper Execution Agent,8,execution,scheduled,idle,0.52,Paper Execution - regular entries (:03/:33),sess_00weakoafmcjkereun8i
+2026-11-24 04:42:00,Paper Execution Agent,8,execution,scheduled,idle,0.68,Paper Execution - regular close window (15:42-15:52),sess_00webdkukdzb4864k77c
+2026-11-24 04:47:01,Paper Execution Agent,8,execution,scheduled,idle,0.7,Paper Execution - regular close window (15:42-15:52),sess_00webto4q6fwgnokc2cm
+2026-11-24 04:52:01,Paper Execution Agent,8,execution,scheduled,idle,18.14,Paper Execution - regular close window (15:42-15:52),sess_00wec9qm8or9cj8k2l0n
+2026-11-24 05:30:02,Desk Advisor,3,advisor,scheduled,idle,1.64,Desk Advisor - after-close review (Nov 2026),sess_00wefntyw4fls61ak6ea
+2026-11-24 22:10:01,Market Research Agent,7,research,scheduled,idle,318.84,Market Research - preopen scout + allocator (Nov 2026),sess_00wgwv6a0zc3k01fkjwl
+2026-11-24 23:03:00,Paper Execution Agent,8,execution,scheduled,idle,0.52,Paper Execution - regular entries (:03/:33),sess_00wh1lb7sdwxsiw4f8tb
+2026-11-24 23:33:00,Paper Execution Agent,8,execution,scheduled,idle,0.49,Paper Execution - regular entries (:03/:33),sess_00wh49niqfytcgq3pa2b
+2026-11-25 00:03:00,Paper Execution Agent,8,execution,scheduled,idle,0.65,Paper Execution - regular entries (:03/:33),sess_00wh6xzu3herkm345w8c
+2026-11-25 00:33:00,Paper Execution Agent,8,execution,scheduled,idle,32.21,Paper Execution - regular entries (:03/:33),sess_00wh9mc4rjv9cmthpyhu
+2026-11-25 01:03:00,Paper Execution Agent,8,execution,scheduled,idle,0.47,Paper Execution - regular entries (:03/:33),sess_00whcaog23ev4um0mt07
+2026-11-25 01:33:00,Paper Execution Agent,8,execution,scheduled,idle,27.01,Paper Execution - regular entries (:03/:33),sess_00whez0qxnke8wxhfan5
+2026-11-25 02:03:00,Paper Execution Agent,8,execution,scheduled,idle,0.83,Paper Execution - regular entries (:03/:33),sess_00whhnd20peypsyr9rkz
+2026-11-25 02:33:00,Paper Execution Agent,8,execution,scheduled,idle,20.84,Paper Execution - regular entries (:03/:33),sess_00whkbpd8r280bn21bm5
+2026-11-25 03:03:00,Paper Execution Agent,8,execution,scheduled,idle,23.58,Paper Execution - regular entries (:03/:33),sess_00whn01obswsgf7alfn1
+2026-11-25 03:33:00,Paper Execution Agent,8,execution,scheduled,idle,0.6,Paper Execution - regular entries (:03/:33),sess_00whpodz7d2bkezjpx6t
+2026-11-25 04:03:00,Paper Execution Agent,8,execution,scheduled,idle,24.29,Paper Execution - regular entries (:03/:33),sess_00whscqa0fbi8zwlwuee
+2026-11-25 04:33:00,Paper Execution Agent,8,execution,scheduled,idle,42.04,Paper Execution - regular entries (:03/:33),sess_00whv12l0z9q89x5rko4
+2026-11-25 04:42:00,Paper Execution Agent,8,execution,scheduled,idle,30.53,Paper Execution - regular close window (15:42-15:52),sess_00whvtz4y97ggvmie4ke
+2026-11-25 04:47:01,Paper Execution Agent,8,execution,scheduled,idle,0.55,Paper Execution - regular close window (15:42-15:52),sess_00whwa2d64idcfvwdtco
+2026-11-25 04:52:01,Paper Execution Agent,8,execution,scheduled,idle,21.12,Paper Execution - regular close window (15:42-15:52),sess_00whwq4st5wch9dxua7t
+2026-11-25 05:30:02,Desk Advisor,3,advisor,scheduled,idle,1.03,Desk Advisor - after-close review (Nov 2026),sess_00wi047sk3u9s74a57yl
+2026-11-25 22:10:01,Market Research Agent,7,research,scheduled,idle,4.85,Market Research - preopen scout + allocator (Nov 2026),sess_00wkhbkarw45capddsrt
+2026-11-25 23:03:00,Paper Execution Agent,8,execution,scheduled,idle,0.64,Paper Execution - regular entries (:03/:33),sess_00wkm1puqeqkgdyk6jha
+2026-11-25 23:33:00,Paper Execution Agent,8,execution,scheduled,idle,49.32,Paper Execution - regular entries (:03/:33),sess_00wkoq26nfpxcsvc5l11
+2026-11-26 00:03:00,Paper Execution Agent,8,execution,scheduled,idle,0.88,Paper Execution - regular entries (:03/:33),sess_00wkreehvhd6ok83txxd
+2026-11-26 00:33:00,Paper Execution Agent,8,execution,scheduled,idle,0.63,Paper Execution - regular entries (:03/:33),sess_00wku2qstj2f5vcptii4
+2026-11-26 01:03:00,Paper Execution Agent,8,execution,scheduled,idle,26.22,Paper Execution - regular entries (:03/:33),sess_00wkwr33u3da837lbda2
+2026-11-26 01:33:00,Paper Execution Agent,8,execution,scheduled,idle,17.66,Paper Execution - regular entries (:03/:33),sess_00wkzffezn4742ounvzh
+2026-11-26 02:03:00,Paper Execution Agent,8,execution,scheduled,idle,10.88,Paper Execution - regular entries (:03/:33),sess_00wl23rq7oetclaufy0o
+2026-11-26 02:33:00,Paper Execution Agent,8,execution,scheduled,idle,0.56,Paper Execution - regular entries (:03/:33),sess_00wl4s415qgoxmubi9pw
+2026-11-26 03:03:00,Paper Execution Agent,8,execution,scheduled,idle,26.95,Paper Execution - regular entries (:03/:33),sess_00wl7ggc1am80llzf6s2
+2026-11-26 03:33:00,Paper Execution Agent,8,execution,scheduled,idle,25.37,Paper Execution - regular entries (:03/:33),sess_00wla4sn4ctfkfhto1r2
+2026-11-26 04:03:00,Paper Execution Agent,8,execution,scheduled,idle,0.5,Paper Execution - regular entries (:03/:33),sess_00wlct4y4wf0gjk1omvv
+2026-11-26 04:33:00,Paper Execution Agent,8,execution,scheduled,idle,0.99,Paper Execution - regular entries (:03/:33),sess_00wlfhh9agikglqq9mcd
+2026-11-26 04:42:00,Paper Execution Agent,8,execution,scheduled,idle,23.73,Paper Execution - regular close window (15:42-15:52),sess_00wlgadqsbnk0rexxnph
+2026-11-26 04:47:00,Paper Execution Agent,8,execution,scheduled,idle,0.59,Paper Execution - regular close window (15:42-15:52),sess_00wlgqfwn9fy8nes6hkq
+2026-11-26 04:52:00,Paper Execution Agent,8,execution,scheduled,idle,26.7,Paper Execution - regular close window (15:42-15:52),sess_00wlh6hw4fv9cluqvfc5
+2026-11-26 05:30:02,Desk Advisor,3,advisor,scheduled,idle,34.23,Desk Advisor - after-close review (Nov 2026),sess_00wlkkm7nxlvk70bzi2e
+2026-11-27 22:10:01,Market Research Agent,7,research,scheduled,idle,179.86,Market Research - preopen scout + allocator (Nov 2026),sess_00wrm8ds5c6bkfh1at3m
+2026-11-27 23:03:00,Paper Execution Agent,8,execution,scheduled,idle,0.47,Paper Execution - early close entries (Nov 27),sess_00wrqyjaxgt1cuk1iile
+2026-11-27 23:33:00,Paper Execution Agent,8,execution,scheduled,idle,29.78,Paper Execution - early close entries (Nov 27),sess_00wrtmvm30jy8qsttjzv
+2026-11-28 00:03:00,Paper Execution Agent,8,execution,scheduled,idle,26.99,Paper Execution - early close entries (Nov 27),sess_00wrwb7wykphd6vu4mka
+2026-11-28 00:33:00,Paper Execution Agent,8,execution,scheduled,idle,0.66,Paper Execution - early close entries (Nov 27),sess_00wryzk9pk4cgmt192ek
+2026-11-28 01:03:00,Paper Execution Agent,8,execution,scheduled,idle,0.51,Paper Execution - early close entries (Nov 27),sess_00ws1nwis6ww0lflyuie
+2026-11-28 01:33:00,Paper Execution Agent,8,execution,scheduled,idle,0.5,Paper Execution - early close entries (Nov 27),sess_00ws4c8tnr2f4ecaabkc
+2026-11-28 01:42:00,Paper Execution Agent,8,execution,scheduled,idle,0.68,Paper Execution - early close window (12:42-12:52),sess_00ws555d11tds8bi0ugv
+2026-11-28 01:47:00,Paper Execution Agent,8,execution,scheduled,idle,0.44,Paper Execution - early close window (12:42-12:52),sess_00ws5l7djp2iotjw4ubg
+2026-11-28 01:52:01,Paper Execution Agent,8,execution,scheduled,idle,33.8,Paper Execution - early close window (12:42-12:52),sess_00ws61aid52bkexjhz4z

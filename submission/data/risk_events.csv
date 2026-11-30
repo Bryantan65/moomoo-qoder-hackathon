@@ -1,0 +1,20 @@
+id,ts,strategy,rule,severity,detail,resolved
+1,2026-11-17T19:08:40.386379+00:00,risk,kill_switch,critical,execution proposals read the in-progress placeholder bar; halt entries until fixed,1
+2,2026-11-17T19:11:43.979075+00:00,risk,kill_switch,info,placeholder-bar fix deployed (PR #10) and verified; proposals use completed bars only,1
+3,2026-11-17T19:18:58.591524+00:00,A,data_freshness,critical,data age 1138s (limit 900s),1
+4,2026-11-17T19:18:58.639548+00:00,A,data_freshness,critical,data age 1138s (limit 900s),1
+5,2026-11-17T20:45:03.599010+00:00,execution,data_freshness,critical,data age 903s (limit 900s),1
+6,2026-11-17T20:45:03.795507+00:00,execution,data_freshness,critical,data age 903s (limit 900s),1
+7,2026-11-17T20:45:03.907865+00:00,execution,data_freshness,critical,data age 903s (limit 900s),1
+8,2026-11-17T21:00:03.317099+00:00,execution,flatten_watch,critical,broker state 457s old near the close; cannot confirm flat,1
+9,2026-11-19T20:45:03.383197+00:00,execution,data_freshness,critical,data age 903s (limit 900s),1
+10,2026-11-19T20:50:04.104557+00:00,execution,data_freshness,critical,data age 1203s (limit 900s),1
+11,2026-11-19T20:50:04.202340+00:00,execution,flatten_watch,critical,positions still open at 15:50 ET (close 16:00): ['QQQ'],1
+12,2026-11-19T20:55:03.567004+00:00,execution,data_freshness,critical,data age 1503s (limit 900s),1
+13,2026-11-19T20:55:03.647512+00:00,execution,flatten_watch,critical,positions still open at 15:55 ET (close 16:00): ['QQQ'],1
+14,2026-11-19T21:00:03.906721+00:00,execution,flatten_watch,critical,broker state 432s old near the close; cannot confirm flat,1
+15,2026-11-19T21:05:01.482512+00:00,execution,flatten_watch,critical,broker state 730s old near the close; cannot confirm flat,1
+16,2026-11-19T21:10:04.032108+00:00,execution,flatten_watch,critical,broker state 1032s old near the close; cannot confirm flat,1
+17,2026-11-19T21:15:01.821625+00:00,execution,flatten_watch,critical,broker state 1330s old near the close; cannot confirm flat,1
+18,2026-11-19T21:20:02.106507+00:00,execution,flatten_watch,critical,broker state 1630s old near the close; cannot confirm flat,1
+19,2026-11-19T21:25:03.459158+00:00,execution,flatten_watch,critical,broker state 1932s old near the close; cannot confirm flat,1
